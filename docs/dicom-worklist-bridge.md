@@ -100,6 +100,43 @@ export actually contains — and why it does not map cleanly onto the `reports`
 fields — is written up in `packages/dicom-bridge/README.md`; read it before
 starting the parsing task.
 
+**Second SR (2026-09-17):** received and stored correctly, but the exam had
+no measurements taken, so the SR contains no `[Findings]` container at all —
+only observer/patient context and an `[Image Library]` reference to an
+ultrasound image we never receive. A parser must treat an empty SR as normal.
+Both samples so far are `CompletionFlag PARTIAL`; a complete exam with real
+measurements is still the prerequisite for designing the parser.
+
+**Third SR (2026-09-17 21:11): a measured exam.** Second SR of the *same
+study* as the 20:13 one, so a study can produce several SRs — the
+study-directory layout keeps them all, and a parser must read every SR under a
+study. Seven vessel containers (CCA, ICA, ECA, bulb, vertebral, subclavian,
+"Carotid Stenosis 1") carrying velocity and haemodynamic measurements, each
+value present exactly twice (bare + one with `Derivation`/`Selection Status`,
+same value — verified across all containers). `Laterality: Right` sits at the
+`[Findings]` level.
+
+**Parser rules confirmed with the doctor (2026-09-17):** IMT is a 2D B-mode
+workflow on the ME8 (CCA/bulb/ICA/ECA), stored in the machine's own report —
+whether it reaches the TID 5100 SR is still unverified and needs one exam with
+IMT deliberately measured. ACI/ACC is a **PSV ratio against the distal CCA**;
+no ratio concept is exported (verified across all samples), so it must be
+derived — and only when the CCA container's `Topographical Modifier` is
+distal, which it was not in our sample. "Stenosis D"/"Stenosis A" are
+calculation *tools*, so a `[Carotid Stenosis N]` container is never itself
+evidence of stenosis. Full rules: `packages/dicom-bridge/README.md`.
+
+**Caveat on this sample:** produced by a non-specialist as a test, right
+carotid only, arbitrary traces. Good evidence for structure, no evidence for
+coverage. So: **IMT does not appear, but was never measured** — whether the
+ME8 can export it is still open and needs one exam where IMT is measured
+deliberately. Whether a bilateral exam gives one SR or two is likewise
+untested. `aci_acc_ratio` is not a concept but is computable as ICA PSV ÷ CCA
+PSV (pending the doctor confirming that definition). What the SR *does* carry
+and our schema cannot store (RI, PI, gradients, VTI) is solid regardless of
+operator. Details, plus the `[Carotid Stenosis 1]`-duplicates-CCA oddity that
+is probably just a reused trace: `packages/dicom-bridge/README.md`.
+
 Superseded status: loopback-tested only (`tests/test_store_scp.py` runs a real C-STORE
 association over 127.0.0.1 with a synthetic TID 5100-shaped vascular
 ultrasound SR). Nothing has been tried against the real ME8 — checklist in

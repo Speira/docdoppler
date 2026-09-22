@@ -29,7 +29,66 @@ python3 -m venv .venv
 .venv/bin/pytest -v
 ```
 
+## Before running either SCP: open the firewall ports
+
+> [!WARNING]
+> **The Mindray cannot reach either SCP until the bridge machine's firewall
+> allows inbound TCP on its port — and that opening is lost on every reboot
+> unless made permanent.** This has broken the on-site setup twice: on
+> 2026-09-01 (first visit, never opened) and on 2026-09-15 (opened at
+> runtime only, wiped by a reboot).
+>
+> | SCP | Command | Default port (env var) |
+> |---|---|---|
+> | Worklist | `dicom_bridge.run` | `11112` (`BRIDGE_PORT`) |
+> | Storage | `dicom_bridge.run_store` | `11113` (`BRIDGE_STORE_PORT`) |
+>
+> **Symptoms of a closed port** — all of these at once:
+>
+> - the SCP starts normally and prints `listening on 192.168.1.x:1111x`;
+> - the Mindray's C-ECHO / worklist query / send fails (or times out);
+> - the SCP terminal prints **nothing** after the `listening on …` line — no
+>   `TCP connection opened`, no `Association REJECTED`;
+> - `ping` to the Mindray (and from it) still works.
+>
+> **A local test does not prove the port is open.** `echoscu` / `findscu`
+> run *on the bridge machine* against its own LAN IP go through loopback and
+> bypass the `public` zone, so they succeed even when the Mindray is blocked.
+> Only a test from another host (or the Mindray itself) exercises the
+> firewall.
+>
+> **Check** (no sudo needed):
+>
+> ```bash
+> firewall-cmd --get-active-zones                  # which zone holds the LAN interface (wlan0 / eno1)
+> firewall-cmd --zone=public --list-ports          # must list 11112/tcp 11113/tcp
+> firewall-cmd --permanent --zone=public --list-ports   # same, for after the next reboot
+> uptime -s                                        # rebooted since the ports were last opened?
+> ```
+>
+> **Fix** — open both ports now *and* permanently (replace `public` with the
+> zone `--get-active-zones` reported for the LAN interface, and the port
+> numbers if `BRIDGE_PORT` / `BRIDGE_STORE_PORT` are overridden):
+>
+> ```bash
+> sudo firewall-cmd --zone=public --add-port=11112/tcp --add-port=11113/tcp               # now
+> sudo firewall-cmd --permanent --zone=public --add-port=11112/tcp --add-port=11113/tcp   # survives reboot
+> ```
+>
+> No SCP restart is needed after opening a port.
+>
+> Related, also checked at startup: `BRIDGE_BIND_HOST` must be the machine's
+> **current** LAN IP (`ip -brief addr`). The address is DHCP-assigned; if it
+> changes, the SCP crashes at startup with
+> `OSError: [Errno 99] Cannot assign requested address`, and the
+> IP registered on the Mindray's DICOM service entries must be updated too.
+
 ## Running the worklist SCP manually
+
+> [!IMPORTANT]
+> Port `11112/tcp` must be open in the firewall, or the Mindray's worklist
+> query silently fails — see
+> [Before running either SCP](#before-running-either-scp-open-the-firewall-ports).
 
 Requires `packages/api-gateway` running (`pnpm dev`, default `http://localhost:3000`).
 
@@ -38,6 +97,14 @@ BRIDGE_AE_TITLE=DOCDOPPLER BRIDGE_PORT=11112 .venv/bin/python -m dicom_bridge.ru
 ```
 
 ## Running the storage SCP manually
+
+> [!IMPORTANT]
+> Port `11113/tcp` must be open in the firewall, or C-ECHO and SR sends from
+> the Mindray silently fail — see
+> [Before running either SCP](#before-running-either-scp-open-the-firewall-ports).
+> This is a separate process from the worklist SCP: running
+> `dicom_bridge.run` does not start it, and nothing listens on `11113` until
+> `dicom_bridge.run_store` is running in its own terminal.
 
 Separate process, separate AE title and port — the ME8 conformance statement
 (Table 5, Modality AE SOP Classes) lists Storage and Worklist as distinct SOP
@@ -93,18 +160,13 @@ below). While `BRIDGE_ALLOWED_CALLING_AETS` is unset, `main()` prints a
 startup warning to make this state visible rather than silently discoverable
 only by reading code.
 
-**Local firewall:** if the bridge machine runs `firewalld` (or another
-default-deny firewall), inbound TCP on `BRIDGE_PORT` (default `11112`) and
-`BRIDGE_STORE_PORT` (default `11113`) must be explicitly allowed or the Mindray's association attempts get silently
-rejected (`ICMP ... admin-prohibited`) even though the bridge itself is
-listening and reachable via ping. Confirmed on-site 2026-09-01: `firewalld`
-was active with `wlan0` in the `public` zone, which only allowed `tcp/22` by
-default. Fix (runtime-only, re-apply after reboot or make `--permanent` once
-this is a settled deployment):
-```bash
-sudo firewall-cmd --zone=public --add-port=11112/tcp
-sudo firewall-cmd --zone=public --add-port=11113/tcp   # storage SCP
-```
+**Local firewall:** inbound TCP on `BRIDGE_PORT` and `BRIDGE_STORE_PORT` must
+be allowed, or the Mindray's association attempts are silently rejected
+(`ICMP ... admin-prohibited`) even though the bridge is listening and
+reachable via ping. On-site, `firewalld` runs with `wlan0` in the `public`
+zone, which by default allows only `ssh` and `dhcpv6-client`. Symptoms, checks
+and the permanent fix:
+[Before running either SCP](#before-running-either-scp-open-the-firewall-ports).
 
 ## Local loopback smoke test (done 2026-08-26)
 
@@ -143,7 +205,7 @@ what it prints; the four cases are distinguishable:
 
 | What you see | What it means |
 |---|---|
-| *Nothing at all after the `listening on …` line* | The modality never reached this machine. Check the IP/port registered on the Mindray, that `BRIDGE_BIND_HOST` is the LAN IP (not `127.0.0.1`), and the firewall (`firewall-cmd --zone=public --list-ports` must include `11113/tcp`). |
+| *Nothing at all after the `listening on …` line* | The modality never reached this machine. Check the IP/port registered on the Mindray, that `BRIDGE_BIND_HOST` is the LAN IP (not `127.0.0.1`), and the firewall (`firewall-cmd --zone=public --list-ports` must include `11112/tcp` for the worklist and `11113/tcp` for storage — it resets on reboot unless made permanent, see [Before running either SCP](#before-running-either-scp-open-the-firewall-ports)). |
 | `TCP connection opened from …` then `Association REJECTED` | The peer's calling AE title isn't in `BRIDGE_ALLOWED_CALLING_AETS`. The log line names the AE title it presented — add it. |
 | `… no presentation contexts accepted — it offered <uid>` | The association succeeded but the modality is sending a SOP class this SCP doesn't support. `1.2.840.10008.5.1.4.1.1.6.1` is Ultrasound Image Storage, i.e. it is pushing **images, not a Structured Report** — either export the SR specifically on the console, or widen the supported contexts in `run_store.py`. |
 | `Stored SOP instance … to …` | It worked; the path in the line is the file. |
@@ -203,6 +265,198 @@ Two things a parser will have to handle:
    building a parser, capture a **complete** real exam and check what it
    contains — this first sample was `CompletionFlag PARTIAL` from a test
    exam, so it is not proof of what a finished vascular study exports.
+
+### Second real SR (2026-09-17): an exam with no measurements sends an empty SR
+
+Received and stored correctly, same TID 5100 template, but its content tree
+is almost empty:
+
+```
+Observer Type: Person / Role: Sonographer
+Subject Class: Patient, Name, Birth Date, Sex, Age
+[Patient Characteristics] → Subject Age, Subject Sex
+[Image Library]
+  IMAGE ref -> 1.2.840.10008.5.1.4.1.1.6.1 (Ultrasound Image Storage)
+```
+
+**There is no `[Findings]` container at all**, and the two NUM items are both
+`Subject Age` — not clinical measurements. Compare the 2026-09-11 sample,
+which had `[Findings] → [Carotid Stenosis 1]` with 16 NUM items.
+
+The difference is what was done on the console, not how it was sent: if the
+operator takes no measurements, the ME8 still produces and sends a valid SR,
+just one carrying nothing but patient context and an image reference. A
+parser must treat "no Findings container" as a normal, expected case rather
+than a malformed file.
+
+Note the `[Image Library]` entry references an **Ultrasound Image Storage**
+instance (`…1.1.6.1`) that we never receive — `run_store.py` accepts SR only,
+and the image is not sent to us at all under `Enr. seulement rapport
+structuré`. The reference is therefore always dangling on our side. That is
+fine for report import (we want the numbers, not the images), but anything
+that tries to resolve those references will find nothing.
+
+Both samples are `CompletionFlag PARTIAL`. **Still outstanding: one complete
+exam with real measurements**, which remains the prerequisite for designing
+the parser.
+
+### Sharing a sample SR outside the clinic
+
+Received SRs are patient data. Before one leaves this machine it must be
+anonymised, and **a tag-by-tag scrub is not enough** — the first attempt
+cleared the top-level tags and the SR content tree, and the identifiers still
+survived in nested sequences:
+
+| Where it hid | What leaked |
+|---|---|
+| `RequestAttributesSequence[0]/ScheduledProcedureStepID` | accession number |
+| `RequestAttributesSequence[0]/RequestedProcedureID` | accession number |
+| `ReferencedRequestSequence[0]/AccessionNumber` | accession number |
+| `ReferencedRequestSequence[0]/StudyInstanceUID` | our worklist UID |
+| `ContentSequence/…/ReferencedSOPSequence[0]/ReferencedSOPInstanceUID` | Mindray UID root (the Image Library's image reference) |
+
+All of these come back to the worklist round trip: the ME8 echoes our
+`AccessionNumber` and `StudyInstanceUID` into several places in the SR, not
+just the top-level tags.
+
+A second attempt then recursed and handled UIDs by VR, but still listed
+*dates* by tag name — and missed `InstanceCreationDate` and
+`PerformedProcedureStepStartDate`, both carrying the exam date. It printed
+"safe to share" anyway, because its leak check only knew a fixed list of
+strings. A check that only looks for what you already thought of will keep
+telling you what you want to hear.
+
+**Scrub recursively and by VR, not by tag name:** pseudonymise every element
+whose VR is `UI` except the genuine class/syntax UIDs (`SOPClassUID`,
+`ReferencedSOPClassUID`, `TransferSyntaxUID`, `ImplementationClassUID`);
+replace every `DA`, `TM`, `DT` and `PN` element with a placeholder; and clear
+named PHI tags at any depth as a backstop. Pseudonymise UIDs deterministically
+(`2.25.<integer>` from a hash) so two SRs of the same study still share a
+`StudyInstanceUID` afterwards — that grouping is part of what makes a sample
+worth sharing.
+
+Then **verify generically, not against a wordlist**. The working version
+refuses to bless its output unless five checks pass: UIDs are well-formed;
+the clinical content is byte-identical in container and measurement counts to
+the source (proving the scrub removed identity and nothing else); same-study
+grouping survived; no known identifier appears; and — the one that matters —
+a sweep that fails on *any* date, time or person name that is not a
+placeholder, whatever tag it sits in. The first two versions both passed their
+own checks while still leaking.
+
+The script is disposable (it lives in the session scratchpad, not the repo,
+being one-off tooling over gitignored data). If you write another, carry over
+the generic sweep and the content-unchanged comparison.
+
+### Domain rules for the parser (confirmed 2026-09-17)
+
+Established with the doctor, and checked against the three samples. These are
+constraints on any future parser, not observations about one file:
+
+**IMT — do not derive, and do not assume it is exportable.** The ME8 does
+measure it (CCA/Bulb/ICA/ECA IMT), but via a **2D B-mode workflow**: freeze a
+linear-array image → Measure → IMT → pick side, near/far wall and location →
+place an ROI → the machine traces the lumen-intima and media-adventitia
+interfaces. The result lands in the ME8's *own* report. Whether this software
+version maps it into the TID 5100 SR is **unverified** — none of our samples
+contains it, but none of our samples measured it either. Settling this needs
+one exam with IMT deliberately measured. If it turns out absent from the SR,
+the next question is whether the ME8 keeps it only in its local report, in
+image annotations, or in another DICOM object.
+
+**ACI/ACC — derivable, with a segment caveat.** Mindray defines ICA/CCA as a
+**PSV ratio**, using the **distal** CCA PS value. No explicit ratio concept is
+exported — verified across all three samples, zero ICA/CCA-named concepts — so
+it must be computed as `ICA PSV ÷ distal CCA PSV`. **A parser must check the
+`Topographical Modifier` on the CCA container before computing it:** in the
+2026-09-17 sample the CCA was measured `Mid-longitudinal`, not distal, so that
+file's 1.02 is not a valid ACI/ACC ratio. Deriving blindly from whichever CCA
+container exists would produce a plausible, wrong number in a medical report.
+
+**Stenosis — never infer presence from a container.** On the ME8, "Stenosis D"
+(from normal vs residual *diameter*) and "Stenosis A" (from *areas*) are
+**calculation tools** in the vascular package. A stenosis container in the SR
+reflects the operator having used a tool or the template's structure — it is
+not a diagnosis. Their outputs are visible in our 2026-09-11 sample as
+`Lumen Diameter Stenosis` (9.63 %) and `Lumen Area Stenosis` (98.76 %) —
+values that are themselves nonsense, since that exam was an untrained test.
+Require an explicit measured stenosis value or an explicit finding; never
+treat the presence of `[Carotid Stenosis N]` as meaning stenosis.
+
+### Third real SR (2026-09-17 21:11): a measured exam — what a parser gets
+
+> [!WARNING]
+> **This sample was produced by a non-specialist operator as a test**, on the
+> **right carotid only**, with arbitrary traces rather than a clinical
+> protocol. It is sound evidence for *structure* (containers, templates,
+> duplication, laterality tagging) and worthless as evidence for *coverage* —
+> a concept missing here may simply never have been measured. Every
+> conclusion below is labelled accordingly.
+
+Second SR **of the same study** as the 20:13 one (same `StudyInstanceUID`,
+different `SOPInstanceUID`), so the study-directory layout kept both; a flat
+`<StudyInstanceUID>.dcm` would have silently overwritten the first. A study
+producing several SRs is normal, not an edge case.
+
+`[Findings]` carries `Finding Site: Artery of neck` and **`Laterality:
+Right`** — which here only reflects that the operator examined the right
+carotid and nothing else. **Whether a bilateral exam yields one SR with two
+`[Findings]` containers or two separate SRs is untested.** What *is*
+established, from this SR and the 20:13 one sharing a study, is that a study
+can contain several SRs, so a parser must read every SR under a study rather
+than assuming one.
+
+Seven vessel containers, each with a `Topographical Modifier`:
+
+| Container | Modifier | Distinct concepts |
+|---|---|---|
+| Carotid Bulb | Unilateral | 8 |
+| Internal Carotid Artery | Proximal | 8 |
+| External Carotid Artery | Proximal | 8 |
+| Common Carotid Artery | Mid-longitudinal | 18 |
+| Vertebral Artery | Proximal | 8 |
+| Subclavian Artery | Proximal | 8 |
+| Carotid Stenosis 1 | Unilateral | 17 |
+
+Measurements are velocity/haemodynamics: Peak Systolic Velocity, End
+Diastolic Velocity, Minimum Diastolic Velocity, Resistivity Index, Pulsatility
+Index, systolic/diastolic ratios, Peak and Mean Gradient, Acceleration and
+Deceleration Time, Velocity Time Integral, Heart rate, Angle, and on CCA also
+Acceleration Index and time-averaged velocities.
+
+**The duplicate-pair rule holds universally here** — verified
+programmatically across all 7 containers: every concept appears exactly twice,
+once bare and once carrying `Derivation` + `Selection Status`, always with the
+same value. Deduplicating on (container, concept) and keeping the item with a
+Selection Status is safe for this sample.
+
+#### The important negative: this does not fill our `reports` fields
+
+- **IMT does not appear in this SR — but the operator never measured it**, so
+  this is not evidence that the ME8 cannot export it. The question is open:
+  IMT may be a 2D measurement absent from TID 5100, or it may appear once
+  someone actually performs the measurement. **Settling it needs one exam
+  where IMT is deliberately measured.** Until then, do not plan either for or
+  against `reports.imt_*` being fillable.
+- **`aci_acc_ratio` is not a concept**, but is computable: ICA PSV ÷ CCA PSV
+  (here 87.18 ÷ 85.83 = 1.02, from arbitrary test traces — the number is
+  meaningless, only its derivability is the point). Whether the doctor's
+  ACI/ACC ratio is defined as the PSV ratio needs confirming with him.
+- Conversely the SR carries a great deal our schema has nowhere to store (RI,
+  PI, gradients, VTI, per-vessel velocities). That direction *is* solid
+  evidence — those concepts are present regardless of who measured them — so
+  importing the SR would mean widening the report schema, not just filling
+  existing fields. That is a product decision, not a parsing detail.
+
+#### `[Carotid Stenosis 1]` looks like a duplicate of CCA — unresolved
+
+All 17 concepts it shares with `[Common Carotid Artery]` hold **identical
+values** (CCA merely adds Acceleration Index). Given the operator was testing
+rather than examining a real stenosis, the most likely explanation is simply a
+reused trace — so this says little about ME8 behaviour and should not be read
+as one. Its items are tagged `Sten: Previous Stenosis`, which a parser could
+use to discriminate. **Do not treat it as an independent lesion until a real
+stenosis case, measured properly, confirms what the container means.**
 
 ### Root cause found (2026-09-11): "Option stockage SR" was "Pas stocker SR"
 

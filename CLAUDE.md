@@ -97,10 +97,23 @@
   `formatRiskFactorList` in `shared-labels` (shared with the PDF), the bridge
   only copies it; ME8 display of that tag is unverified. (2) Storage SCP (`dicom_bridge.run_store`, `DOCDOPPLER-STORE:11113`,
   added 2026-09-06) — accepts Comprehensive SR Storage over C-STORE and saves the
-  raw file to `data/received_sr/<StudyInstanceUID>/<SOPInstanceUID>.dcm`; it does
-  **not** parse the SR, that is a separate task. Confirmed end-to-end against the
-  real ME8 2026-09-11 (Comprehensive SR, TID 5100); the export's contents do not
-  map cleanly onto `reports` fields — read the bridge README before parsing.
+  raw file to `data/received_sr/<StudyInstanceUID>/<SOPInstanceUID>.dcm` (gitignored,
+  patient data); it does **not** parse the SR, that is a separate task. Three real
+  SRs received from the ME8 (2026-09-11, 2026-09-17 ×2), all Comprehensive SR /
+  DCMR TID 5100 "Vascular Ultrasound Procedure Report". One study can hold several
+  SRs, and each carries back our own `StudyInstanceUID` + `PatientID` +
+  `AccessionNumber`, so an SR matches a `patients` row exactly. Both SCPs log
+  associations and stores since 2026-09-11 (`logging_setup.py`, `BRIDGE_LOG_LEVEL`);
+  without that every failure looked like an empty terminal. Firewall ports
+  (11112/11113) must be open or the ME8 is silently unreachable — runtime-only
+  openings are lost on reboot.
+  **Before writing any parser, read `packages/dicom-bridge/README.md`** — it holds
+  the rules confirmed with the doctor: IMT is never derivable and whether the ME8
+  exports it at all is still unverified; ACI/ACC = ICA PSV ÷ *distal* CCA PSV, so
+  check the CCA container's `Topographical Modifier` before computing it; a
+  `[Carotid Stenosis N]` container never by itself means stenosis. Also there: the
+  measurement de-duplication rule, and how to anonymise a sample before sharing it
+  (scrub by VR, not by tag name).
   DO NOT wire either into the main app
   (no "save patient" → push, no SR → report import) until explicitly instructed.
 
