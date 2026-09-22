@@ -89,11 +89,19 @@ export function PatientEditorFrame({
           aria-label={actionsLabel}
           className="form-actionbar island-shell mt-6 flex flex-wrap items-center justify-end gap-3 rounded-2xl p-3"
         >
+          {/* `isValid`, not `canSubmit`: TanStack Form also drives `canSubmit`
+              false for the entire in-flight `isSubmitting` window (its own
+              double-submit guard), so keying this message off it flashed
+              "Complétez les champs requis" on every successful save while the
+              request was pending, even with perfectly valid data. `isValid`
+              reflects only the field values, so it stays true through a
+              submit — the message now only fires for genuinely incomplete or
+              invalid fields, which is the only case it's meant to describe. */}
           <form.Subscribe
-            selector={(state) => [state.canSubmit, state.isDirty] as const}
+            selector={(state) => [state.isValid, state.isDirty] as const}
           >
-            {([canSubmit, isDirty]) =>
-              !canSubmit && isDirty ? (
+            {([isValid, isDirty]) =>
+              !isValid && isDirty ? (
                 <p className="text-sm text-destructive" role="status">
                   {t('Complétez les champs requis pour enregistrer.')}
                 </p>
