@@ -98,8 +98,9 @@
   only copies it; ME8 display of that tag is unverified. (2) Storage SCP (`dicom_bridge.run_store`, `DOCDOPPLER-STORE:11113`,
   added 2026-09-06) — accepts Comprehensive SR Storage over C-STORE and saves the
   raw file to `data/received_sr/<StudyInstanceUID>/<SOPInstanceUID>.dcm` (gitignored,
-  patient data); it does **not** parse the SR, that is a separate task. Three real
-  SRs received from the ME8 (2026-09-11, 2026-09-17 ×2), all Comprehensive SR /
+  patient data); it does **not** parse the SR, that is a separate task. Four real
+  SRs received from the ME8 (2026-09-11, 2026-09-17 ×2, 2026-11-28 — the last from a
+  specialist operator), all Comprehensive SR /
   DCMR TID 5100 "Vascular Ultrasound Procedure Report". One study can hold several
   SRs, and each carries back our own `StudyInstanceUID` + `PatientID` +
   `AccessionNumber`, so an SR matches a `patients` row exactly. Both SCPs log
@@ -108,12 +109,19 @@
   (11112/11113) must be open or the ME8 is silently unreachable — runtime-only
   openings are lost on reboot.
   **Before writing any parser, read `packages/dicom-bridge/README.md`** — it holds
-  the rules confirmed with the doctor: IMT is never derivable and whether the ME8
-  exports it at all is still unverified; ACI/ACC = ICA PSV ÷ *distal* CCA PSV, so
+  the rules confirmed with the doctor: IMT is never derivable, but the ME8 does
+  export it (own container, confirmed 2026-11-28); ACI/ACC = ICA PSV ÷ *distal* CCA PSV, so
   check the CCA container's `Topographical Modifier` before computing it; a
   `[Carotid Stenosis N]` container never by itself means stenosis. Also there: the
-  measurement de-duplication rule, and how to anonymise a sample before sharing it
+  measurement de-duplication rule (keep the item with `Selection Status`; repeats
+  give N raw + 1 selected), signed velocities, 0.00 = "not measured", and how to anonymise a sample before sharing it
   (scrub by VR, not by tag name).
+  The parser is blocked on evidence only a clinic visit can produce (no ICA or
+  distal CCA measured yet, so ACI/ACC is unverified on a real sample; is the PSV
+  definition the doctor's; does a bilateral exam yield one SR or two — one exam's
+  regions share one SR as separate `[Findings]`) — `packages/dicom-bridge/checklist.md` is the on-site
+  capture checklist for it, and also covers the aorta region, for which no SR has
+  ever been seen (lower limb: seen 2026-11-28, velocities only).
   DO NOT wire either into the main app
   (no "save patient" → push, no SR → report import) until explicitly instructed.
 

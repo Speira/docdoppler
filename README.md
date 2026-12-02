@@ -48,4 +48,5 @@ cd packages/dicom-bridge && .venv/bin/pytest
 - `CLAUDE.md` — project constraints and data model (read this first)
 - `docs/report-module.md` — doctor report builder spec (implemented, including IPS/ABI — formula confirmed from real doctor documents)
 - `docs/dicom-worklist-bridge.md` — Mindray-side DICOM configuration notes and open questions
+- `packages/dicom-bridge/checklist.md` — what to capture on the next clinic visit to unblock the SR parser (take it on site)
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` — design docs and implementation plans for past and in-progress feature work

@@ -14,6 +14,12 @@ configuration notes.
 explicitly deferred until an on-site C-ECHO and C-FIND test against the real
 Mindray unit succeeds.
 
+**Going to the clinic? Take [checklist.md](checklist.md).** It holds the SR
+evidence the (not yet written) parser is blocked on — all of it
+absence-of-evidence questions that no amount of re-reading the samples under
+`data/received_sr/` can answer — plus the firewall and "Option stockage SR"
+setup that has silently broken two visits already.
+
 ## Setup
 
 ```bash
@@ -353,16 +359,17 @@ the generic sweep and the content-unchanged comparison.
 Established with the doctor, and checked against the three samples. These are
 constraints on any future parser, not observations about one file:
 
-**IMT — do not derive, and do not assume it is exportable.** The ME8 does
-measure it (CCA/Bulb/ICA/ECA IMT), but via a **2D B-mode workflow**: freeze a
-linear-array image → Measure → IMT → pick side, near/far wall and location →
-place an ROI → the machine traces the lumen-intima and media-adventitia
-interfaces. The result lands in the ME8's *own* report. Whether this software
-version maps it into the TID 5100 SR is **unverified** — none of our samples
-contains it, but none of our samples measured it either. Settling this needs
-one exam with IMT deliberately measured. If it turns out absent from the SR,
-the next question is whether the ME8 keeps it only in its local report, in
-image annotations, or in another DICOM object.
+**IMT — do not derive; read it from its own container.** The ME8 measures it
+via a **2D B-mode workflow** (freeze a linear-array image → Measure → IMT →
+side, near/far wall, location → ROI; the machine traces the interfaces).
+**Confirmed exported into the TID 5100 SR on 2026-11-28** (software
+`4.1.0(Rev41081)`): a dedicated `[Common Carotid Artery Intima Media
+Thickness]` container carrying `Wall` + `Angle` modifiers and Maximum / Mean /
+Minimum / Standard Deviation / ROI Length / Measure Length / Quality.Index.
+Which of those values `reports.imt_*` should hold (the Mean is the usual
+clinical figure) is the doctor's call, as is whether a low `Quality.Index`
+should block an import. Only CCA far wall has been seen; Bulb/ICA/ECA IMT and
+near wall are unseen. See the 2026-11-28 section below.
 
 **ACI/ACC — derivable, with a segment caveat.** Mindray defines ICA/CCA as a
 **PSV ratio**, using the **distal** CCA PS value. No explicit ratio concept is
@@ -432,12 +439,9 @@ Selection Status is safe for this sample.
 
 #### The important negative: this does not fill our `reports` fields
 
-- **IMT does not appear in this SR — but the operator never measured it**, so
-  this is not evidence that the ME8 cannot export it. The question is open:
-  IMT may be a 2D measurement absent from TID 5100, or it may appear once
-  someone actually performs the measurement. **Settling it needs one exam
-  where IMT is deliberately measured.** Until then, do not plan either for or
-  against `reports.imt_*` being fillable.
+- **IMT does not appear in this SR — but the operator never measured it.**
+  *Settled 2026-11-28: it is exported once measured* — see the fourth SR
+  below.
 - **`aci_acc_ratio` is not a concept**, but is computable: ICA PSV ÷ CCA PSV
   (here 87.18 ÷ 85.83 = 1.02, from arbitrary test traces — the number is
   meaningless, only its derivability is the point). Whether the doctor's
@@ -447,6 +451,67 @@ Selection Status is safe for this sample.
   evidence — those concepts are present regardless of who measured them — so
   importing the SR would mean widening the report schema, not just filling
   existing fields. That is a product decision, not a parsing detail.
+
+### Fourth real SR (2026-11-28): specialist exam, IMT confirmed
+
+First SR produced by a **specialist operator** (not a test trace), started
+from a worklist entry, so it carries our `StudyInstanceUID` / `PatientID` /
+`AccessionNumber`. ME8 software `4.1.0(Rev41081) 2025/05/13`. Received on the
+first send once the firewall was opened (runtime-only that day) and the storage
+SCP was running — no setting needed changing. **Right side only**, by the
+operator's choice, so the bilateral question is still open.
+
+One SR, **two `[Findings]` containers**: `Artery of neck` / Right and `Artery
+of Lower Extremity` / Right. So regions of one exam share one SR, split by
+Finding Site — a parser must iterate every `[Findings]`, not just the first.
+
+| Findings | Container | Modifier | Notes |
+|---|---|---|---|
+| neck | Common Carotid Artery | Mid-longitudinal | 18 concepts, measured **twice** (see below) |
+| neck | Common Carotid Artery | Proximal | 18 concepts, PSV **−146.76** |
+| neck | Vertebral Artery | Mid-longitudinal | 18 concepts, values identical to Proximal |
+| neck | Vertebral Artery | Proximal | 18 concepts |
+| neck | CCA Intima Media Thickness | Wall: Far Wall, Angle: 60° | 7 concepts × 5 |
+| lower limb | Common Femoral Artery | Mid-longitudinal | 4 concepts, **all 0.00** |
+| lower limb | Common Femoral Artery | Proximal | 18 concepts, PSV 87.50 |
+| lower limb | Dorsalis Pedis Artery | Proximal | 4 concepts, **all 0.00** |
+
+Not measured this time: **ICA, distal CCA, left side, abdominal aorta**. So
+ACI/ACC is still not computable from a real sample, and no aorta SR exists yet.
+
+What this sample changes for a parser:
+
+- **The duplicate-*pair* rule is not universal — the general rule is "keep the
+  item carrying `Selection Status`".** When the operator repeats a
+  measurement, the container holds every raw value followed by one selected
+  copy: CCA mid has PSV `114.03, 127.76, 127.76`; the IMT container has 4 raw
+  values + 1 selected per concept. The selected one is `Most recent value
+  chosen` — the **last** measurement, not an average or the max. Every concept
+  in this file has exactly one selected item, so that rule held for all 8
+  containers (checked programmatically).
+- **IMT is in the SR.** Selected values: Maximum 1.30, **Mean 0.57**, Minimum
+  0.17, SD 0.27 mm, ROI length 10.0 mm, Quality.Index 0.06 (raw values ranged
+  0.06–0.30). The container has no own laterality — it inherits `Laterality`
+  from its `[Findings]`.
+- **Velocities can be negative** (CCA proximal PSV −146.76, vertebral −51.05):
+  signed by flow direction relative to the probe. A parser must decide —
+  with the doctor — whether to report the magnitude; it must not report a
+  negative PSV as is.
+- **0.00 means "not measured", not zero.** CFA mid and dorsalis pedis carry
+  only 4 concepts (incl. `Peak Velocity`), all 0.00 — a placeholder from
+  opening the measurement without taking it. A parser must drop these, not
+  import a 0 cm/s artery. *Confirmed by the operator's account:* the exam was
+  right carotid first, then the top of the leg (common femoral) only — the
+  foot (dorsalis pedis) was never scanned, so a 0.00 container is not
+  evidence that an artery was examined.
+- **Identical values across two segments** (vertebral mid vs proximal) recur,
+  as with `[Carotid Stenosis 1]` in the 2026-09-17 sample — most likely a
+  trace assigned to two labels. Don't treat two containers as two independent
+  measurements without checking.
+- Lower-limb arteries come out as ordinary vessel containers with
+  `Topographical Modifier`, the same shape as the carotid ones. They hold no
+  pressures and therefore no IPS, as expected, and nothing that maps directly
+  to the per-artery Spectre/VSM in `report_arteries`.
 
 #### `[Carotid Stenosis 1]` looks like a duplicate of CCA — unresolved
 
