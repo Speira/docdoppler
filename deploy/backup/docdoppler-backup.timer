@@ -1,0 +1,19 @@
+# EXAMPLE unit — not installed by anything. See docdoppler-backup.service.
+#
+# Check when it last ran / will next run:   systemctl list-timers docdoppler-backup.timer
+
+[Unit]
+Description=Daily DocDoppler encrypted backup
+
+[Timer]
+# Once a day at lunchtime: the laptop is on and the day's morning exams are in.
+# Change the time freely; keep it inside the hours the laptop is normally on.
+OnCalendar=*-*-* 12:30:00
+# The laptop is switched off at night and on weekends: if a run was missed
+# while it was off, run it shortly after the next boot instead of skipping it.
+Persistent=true
+# After a boot-time catch-up, leave the disk a moment to be mounted.
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

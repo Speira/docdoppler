@@ -1,0 +1,36 @@
+# EXAMPLE unit — not installed by anything. To use it:
+#   sudo cp docdoppler-backup.service docdoppler-backup.timer /etc/systemd/system/
+#   (adapt the paths and User= below), then
+#   sudo systemctl daemon-reload && sudo systemctl enable --now docdoppler-backup.timer
+#
+# Run once by hand:   sudo systemctl start docdoppler-backup.service
+# Read the result:    systemctl status docdoppler-backup.service
+#                     journalctl -u docdoppler-backup.service -n 50
+# Any failure shows in:  systemctl --failed
+
+[Unit]
+Description=DocDoppler encrypted backup (SQLite + data) to the backup disk
+Documentation=file:/opt/docdoppler/deploy/backup/README.md
+# Deliberately NO ConditionPathIsMountPoint= / ConditionPathExists= here: a
+# failed Condition makes systemd SKIP the unit and report success, which is
+# exactly the silent no-op we must avoid. backup.sh checks the mount itself
+# and exits non-zero, so a missing disk leaves the unit in the "failed" state.
+
+[Service]
+Type=oneshot
+# The account that runs the app and can read the database file. It also needs
+# write access to BACKUP_DEST_DIR on the backup disk.
+User=docdoppler
+Group=docdoppler
+EnvironmentFile=/etc/docdoppler/backup.env
+ExecStart=/opt/docdoppler/deploy/backup/backup.sh
+# Plaintext staging files must never be group/world readable.
+UMask=0077
+# Low priority: never slow down the app during a consultation.
+Nice=10
+IOSchedulingClass=idle
+# Light sandboxing. The backup needs no network at all.
+PrivateNetwork=true
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateDevices=true
