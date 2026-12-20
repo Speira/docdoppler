@@ -2,12 +2,11 @@ import Database from "better-sqlite3";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadConfig } from "../config.js";
 import { formatAccessionNumber } from "./patients.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(__dirname, "schema.sql");
-const DEFAULT_DB_PATH =
-  process.env.DB_PATH ?? path.join(__dirname, "../../data/docdoppler.sqlite3");
 
 export function createConnection(dbPath: string): Database.Database {
   const db = new Database(dbPath);
@@ -121,10 +120,12 @@ function backfillAccessionNumbers(db: Database.Database): void {
 
 let instance: Database.Database | undefined;
 
-export function getDb(): Database.Database {
+// Process-wide connection. `dbPath` only matters on the first call; it defaults
+// to the DB_PATH / DATA_DIR environment configuration (see config.ts).
+export function getDb(dbPath: string = loadConfig().dbPath): Database.Database {
   if (!instance) {
-    mkdirSync(path.dirname(DEFAULT_DB_PATH), { recursive: true });
-    instance = createConnection(DEFAULT_DB_PATH);
+    mkdirSync(path.dirname(dbPath), { recursive: true });
+    instance = createConnection(dbPath);
   }
   return instance;
 }

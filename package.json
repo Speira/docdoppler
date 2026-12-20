@@ -4,7 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "pnpm --filter @speira-docdoppler/api-gateway run build",
+    "start": "pnpm --filter @speira-docdoppler/api-gateway run start",
+    "typecheck": "pnpm --filter @speira-docdoppler/api-gateway run typecheck",
+    "test": "pnpm -r run test"
   },
   "keywords": [],
   "author": "",

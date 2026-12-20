@@ -1,6 +1,49 @@
 # api-gateway
 
-Local HTTP API for the clinic app. Runs on `http://localhost:3000` (`pnpm dev`).
+Local HTTP API for the clinic app. Runs on `http://127.0.0.1:3000` by default.
+
+## Running
+
+| Command | From | What it does |
+| --- | --- | --- |
+| `pnpm start` | repo root or this package | Production start: `tsx src/server.ts`, no file watcher. Runs until stopped (Ctrl+C / SIGTERM closes the HTTP server, then the SQLite file). |
+| `pnpm build` | repo root or this package | Pre-flight check: `tsc --noEmit`. There is no compiled output — see below. |
+| `pnpm dev` | this package | Development: `tsx watch src/server.ts`, restarts on change. |
+| `pnpm test` | this package (root runs every package's tests) | vitest. |
+
+Install on the clinic machine: `pnpm install` once from the repo root, then
+`pnpm build && pnpm start`.
+
+**Why no compiled `dist/`:** `tsconfig.json` is `noEmit`, and the workspace
+dependency `@speira-docdoppler/shared-labels` exports TypeScript source
+(`main: ./src/index.ts`) with `.js`-suffixed relative imports, which plain
+`node` cannot resolve. `src/` also reads `db/schema.sql` and `assets/fonts/`
+relative to the source files. Running the sources through `tsx` (the same
+loader as `pnpm dev`, minus the watcher) avoids a bundler and an asset-copy
+step, so `tsx` is a runtime `dependency`, not a dev one.
+
+`pnpm start` serves **the API only**. The `client-secretary` frontend is not
+served by this process yet — it is still run separately (`pnpm dev` in
+`packages/client-secretary`); serving it in production is an open decision.
+
+### Environment variables
+
+All optional. An empty value counts as unset. They are validated at startup
+(`src/config.ts`); an invalid value prints one `[api-gateway] …` line and exits
+with code 1 before anything is opened.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Interface to listen on — an IP address or host name. The default is reachable from this machine only; set `HOST=0.0.0.0` (or the machine's LAN address) to let other machines on the clinic LAN reach the API. **Before the 2026-12-07 change the server listened on all interfaces.** |
+| `PORT` | `3000` | TCP port, integer 1–65535. Note the frontend services hardcode `http://localhost:3000`. |
+| `DATA_DIR` | `packages/api-gateway/data/` | Directory holding the database file `docdoppler.sqlite3`. Created if missing; must be writable. Prefer an absolute path: a relative one resolves against the process working directory, which is `packages/api-gateway` when started through `pnpm start` (even from the repo root). |
+| `DB_PATH` | — | Full path of the SQLite file; wins over `DATA_DIR` when both are set. Must be a file on disk (not `:memory:`, not a directory). |
+
+Example: `HOST=0.0.0.0 PORT=8080 DATA_DIR=/srv/docdoppler pnpm start`.
+
+Startup also fails with a clear message when the data directory cannot be
+created/written, the database cannot be opened, the port is already in use, or
+`HOST` is not an address of this machine.
 
 All bodies are JSON. All errors are `{ "error": "CODE_NAME" }` — no message text, no French; the frontend maps codes to French labels.
 
