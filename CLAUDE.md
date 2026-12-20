@@ -11,6 +11,15 @@
 - Update the doc (related README.md and CLAUDE.md) each time it is relevant (long sessions task, refactors, impactful additions).
 - Use README.md files as source of truth before handling a new task, updates these files to help you saving tokens (pertinents informations, directories informations, specific commands, to do/remaining tasks, ...)
 
+## Patient-data ground rules (2026-12-21, from docs/roadmap.md)
+
+1. **No real patient data outside the clinic machine.** Never read, print, paste or commit real SR files, PDFs, DB rows, logs with identities, or screenshots of the Mindray with patient data. Do not open `packages/api-gateway/data/` or `packages/dicom-bridge/data/`. Work only on synthetic/anonymised fixtures.
+2. **Local-only stays** (see above): no telemetry, remote error reporting, CDN fonts/scripts at runtime, or hosted backup. Introducing any of these = stop and ask.
+3. **Nothing in the software interprets clinical data on its own authority.** Calculations/labels are suggestions the doctor can edit and must validate before a report is issued.
+4. **No real patient use until gate G3** of the roadmap is signed off.
+5. Every task that touches personal data updates `docs/compliance/data-inventory.md`.
+6. Ask before: a new dependency that does network I/O, a new stored field containing personal data, a new log line containing identity.
+
 ## Stack
 
 - Frontend: React + Vite, plain CSS or Tailwind, no component library assumptions unless specified
@@ -124,6 +133,12 @@
   ever been seen (lower limb: seen 2026-11-28, velocities only).
   DO NOT wire either into the main app
   (no "save patient" → push, no SR → report import) until explicitly instructed.
+
+## Roadmap
+
+- `docs/roadmap.md` (2026-12-02) is the single list of remaining work: production-readiness for this one doctor (install, security baseline, explicit doctor validation, GDPR/contracts), SR import as v1.1, and the options for other practices. Read it before starting any task from it. Decisions of 2026-12-21: frontend served as an SPA by Express with the API under `/api`; secretary and doctor use two machines on the LAN; raw SR files are kept with restricted permissions and a purge; patient deletion becomes an archive that keeps reports.
+
+- Added 2026-12-07 (see the roadmap's "Progress" table for what is left on each): `pnpm build && pnpm start` from the root runs the API without a watcher, configured by `HOST` (default **`127.0.0.1`**, also under `pnpm dev`), `PORT`, `DATA_DIR`/`DB_PATH` (`packages/api-gateway/src/config.ts`) — the frontend is not served by it yet; `deploy/backup/` (GnuPG-encrypted SQLite backup/restore + tests); `tools/scrub-sr/` (SR anonymiser/verifier, run with the bridge venv); `docs/compliance/` (feature classification, data inventory, French intended-purpose draft); bridge source-IP allowlist `BRIDGE_ALLOWED_CALLING_IPS` and identity-free logs at INFO (`DEBUG` prints names and birth dates on purpose — test patients only).
 
 ## Working style
 

@@ -34,18 +34,40 @@ cd packages/api-gateway && pnpm dev
 cd packages/client-secretary && pnpm dev
 ```
 
+Production start (API only for now): from the repo root, `pnpm build && pnpm start`
+(no watcher). Configure with env vars: `HOST` (default `127.0.0.1` — set
+`0.0.0.0` or the LAN address for access from another machine; this default also
+applies to `pnpm dev` since 2026-12-07), `PORT` (default 3000), `DATA_DIR` or
+`DB_PATH` (default `packages/api-gateway/data/docdoppler.sqlite3`). Invalid
+values stop startup with a clear error — see `packages/api-gateway/README.md`.
+The frontend is not yet served by `pnpm start`; run it separately until the
+serving option is chosen (see `docs/roadmap.md`, task A5).
+
+Other top-level directories:
+
+- `deploy/backup/` — encrypted (GnuPG) backup + restore scripts for the SQLite
+  database, example systemd timer, operator README. `bash deploy/backup/test.sh`.
+- `tools/scrub-sr/` — DICOM SR anonymiser + verifier, for sharing a sample
+  outside the clinic. Runs with the bridge's venv.
+- `docs/compliance/` — feature classification, data inventory, intended-purpose
+  draft (French, for the doctor to sign).
+
 `packages/dicom-bridge` has its own Python setup — see `packages/dicom-bridge/README.md`.
 
 ## Tests
 
 ```bash
-cd packages/api-gateway && pnpm test
+pnpm test        # from the root: api-gateway, client-secretary, shared-labels
+pnpm typecheck   # api-gateway
 cd packages/dicom-bridge && .venv/bin/pytest
+packages/dicom-bridge/.venv/bin/python -m pytest tools/scrub-sr
+bash deploy/backup/test.sh
 ```
 
 ## Docs
 
 - `CLAUDE.md` — project constraints and data model (read this first)
+- `docs/roadmap.md` — what remains before real-patient use (install, security, validation, GDPR/contracts), SR import, and options for reaching other practices; includes the gates and open questions
 - `docs/report-module.md` — doctor report builder spec (implemented, including IPS/ABI — formula confirmed from real doctor documents)
 - `docs/dicom-worklist-bridge.md` — Mindray-side DICOM configuration notes and open questions
 - `packages/dicom-bridge/checklist.md` — what to capture on the next clinic visit to unblock the SR parser (take it on site)
