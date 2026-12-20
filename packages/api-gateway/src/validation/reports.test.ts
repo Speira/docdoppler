@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PRESSURE_MAX_MMHG,
   REPORT_LIST_DEFAULT_LIMIT,
   REPORT_LIST_MAX_LIMIT,
   validateCreateReport,
@@ -68,6 +69,60 @@ describe("validateCreateReport", () => {
       expect(result.data.aorte_anevrisme).toBe(true);
       expect(result.data.aorte_anevrisme_diametre_mm).toBe(34);
     }
+  });
+
+  describe("systolic pressures", () => {
+    const PRESSURE_FIELDS = [
+      "pression_cheville_droite",
+      "pression_cheville_gauche",
+      "pression_bras_droit",
+      "pression_bras_gauche",
+    ] as const;
+
+    function withPressure(field: string, value: unknown) {
+      return validateCreateReport({ ...valid, membres_inferieurs: { [field]: value } });
+    }
+
+    it.each(PRESSURE_FIELDS)("accepts the bounds of the range for %s", (field) => {
+      expect(withPressure(field, 0.5).valid).toBe(true);
+      expect(withPressure(field, 120).valid).toBe(true);
+      expect(withPressure(field, PRESSURE_MAX_MMHG).valid).toBe(true);
+    });
+
+    it.each(PRESSURE_FIELDS)("treats an omitted or null %s as not measured", (field) => {
+      for (const value of [undefined, null]) {
+        const result = withPressure(field, value);
+        expect(result.valid).toBe(true);
+        if (result.valid) expect(result.data[`mi_${field}`]).toBeNull();
+      }
+    });
+
+    it.each(PRESSURE_FIELDS)("rejects 0, negative and oversized values for %s", (field) => {
+      for (const value of [0, -0, -1, -120, 400.01, 401, 1e12, Infinity, -Infinity]) {
+        expect(withPressure(field, value), String(value)).toEqual({
+          valid: false,
+          error: "PRESSURE_OUT_OF_RANGE",
+        });
+      }
+    });
+
+    it.each(PRESSURE_FIELDS)("rejects a non-numeric %s", (field) => {
+      for (const value of ["120", "", "abc", NaN, true, {}, [120]]) {
+        expect(withPressure(field, value), String(value)).toEqual({
+          valid: false,
+          error: "REPORT_FIELD_INVALID",
+        });
+      }
+    });
+
+    it("does not apply the pressure range to other numeric fields", () => {
+      const result = validateCreateReport({
+        ...valid,
+        tsa: { imt_droit: 0 },
+        aorte_abdominale: { anevrisme_diametre_mm: 0 },
+      });
+      expect(result.valid).toBe(true);
+    });
   });
 
   it("rejects a missing doctor_name", () => {

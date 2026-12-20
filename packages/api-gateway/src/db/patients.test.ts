@@ -6,12 +6,21 @@ import {
   listPatients,
   listPatientsByExamDate,
   updatePatient,
-  deletePatient,
+  archivePatient,
+  restorePatient,
   createRiskFactorsEntry,
   getLatestRiskFactors,
   type CreatePatientInput,
   type RiskFactorField,
 } from "./patients.js";
+
+const JEAN: CreatePatientInput = {
+  first_name: "Jean",
+  last_name: "Dupont",
+  dob: "1958-03-12",
+  sex: "M",
+  exam_date: "2026-01-15",
+};
 
 describe("patients data access", () => {
   it("creates a patient and returns the full row", () => {
@@ -202,22 +211,62 @@ describe("patients data access", () => {
     expect(getLatestRiskFactors(db, patient.id)).toBeUndefined();
   });
 
-  it("deletes a patient", () => {
+  it("creates a patient as active", () => {
     const db = createConnection(":memory:");
-    const patient = createPatient(db, {
-      first_name: "Jean",
-      last_name: "Dupont",
-      dob: "1958-03-12",
-      sex: "M",
-      exam_date: "2026-01-15",
-    });
-    expect(deletePatient(db, patient.id)).toBe(true);
-    expect(getPatient(db, patient.id)).toBeUndefined();
+    expect(createPatient(db, JEAN).archived_at).toBeNull();
   });
 
-  it("returns false when deleting an unknown patient", () => {
+  it("archives a patient without touching its risk factors or reports", () => {
     const db = createConnection(":memory:");
-    expect(deletePatient(db, 999)).toBe(false);
+    const patient = createPatient(db, JEAN);
+    createRiskFactorsEntry(db, patient.id, { diabetes: true });
+    db.prepare(
+      "INSERT INTO reports (patient_id, doctor_name, exam_date) VALUES (?, ?, ?)",
+    ).run(patient.id, "Dr. Martin", "2026-08-13");
+
+    const archived = archivePatient(db, patient.id);
+    expect(archived?.archived_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(getPatient(db, patient.id)?.last_name).toBe("Dupont");
+    expect(getLatestRiskFactors(db, patient.id)?.diabetes).toBe(1);
+    const reports = db
+      .prepare("SELECT COUNT(*) AS n FROM reports WHERE patient_id = ?")
+      .get(patient.id) as { n: number };
+    expect(reports.n).toBe(1);
+  });
+
+  it("keeps the original archive date when archiving twice", () => {
+    const db = createConnection(":memory:");
+    const patient = createPatient(db, JEAN);
+    db.prepare("UPDATE patients SET archived_at = ? WHERE id = ?").run(
+      "2020-01-01 10:00:00",
+      patient.id,
+    );
+    expect(archivePatient(db, patient.id)?.archived_at).toBe("2020-01-01 10:00:00");
+  });
+
+  it("restores an archived patient, and is a no-op on an active one", () => {
+    const db = createConnection(":memory:");
+    const patient = createPatient(db, JEAN);
+    expect(restorePatient(db, patient.id)?.archived_at).toBeNull();
+    archivePatient(db, patient.id);
+    expect(restorePatient(db, patient.id)?.archived_at).toBeNull();
+  });
+
+  it("returns undefined when archiving or restoring an unknown patient", () => {
+    const db = createConnection(":memory:");
+    expect(archivePatient(db, 999)).toBeUndefined();
+    expect(restorePatient(db, 999)).toBeUndefined();
+  });
+
+  it("lists active patients by default and archived ones on request", () => {
+    const db = createConnection(":memory:");
+    const active = createPatient(db, JEAN);
+    const archived = createPatient(db, { ...JEAN, last_name: "Martin" });
+    archivePatient(db, archived.id);
+
+    expect(listPatients(db).map((p) => p.id)).toEqual([active.id]);
+    expect(listPatients(db, { archived: false }).map((p) => p.id)).toEqual([active.id]);
+    expect(listPatients(db, { archived: true }).map((p) => p.id)).toEqual([archived.id]);
   });
 
   it("generates an accession_number in YYYYMMDD-NNN format on creation", () => {
@@ -303,5 +352,19 @@ describe("listPatientsByExamDate", () => {
   it("returns an empty array when no patients match", () => {
     const db = createConnection(":memory:");
     expect(listPatientsByExamDate(db, "2026-08-12")).toEqual([]);
+  });
+
+  it("leaves archived patients out, and brings them back once restored", () => {
+    const db = createConnection(":memory:");
+    const kept = createPatient(db, { ...JEAN, exam_date: "2026-08-12" });
+    const archived = createPatient(db, {
+      ...JEAN,
+      last_name: "Martin",
+      exam_date: "2026-08-12",
+    });
+    archivePatient(db, archived.id);
+    expect(listPatientsByExamDate(db, "2026-08-12").map((p) => p.id)).toEqual([kept.id]);
+    restorePatient(db, archived.id);
+    expect(listPatientsByExamDate(db, "2026-08-12")).toHaveLength(2);
   });
 });

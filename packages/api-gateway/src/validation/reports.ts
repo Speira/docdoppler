@@ -15,6 +15,7 @@ export type ReportValidationErrorCode =
   | "EXAM_DATE_REQUIRED"
   | "EXAM_DATE_INVALID"
   | "REPORT_FIELD_INVALID"
+  | "PRESSURE_OUT_OF_RANGE"
   | "REPORT_PAGINATION_INVALID";
 
 export type ReportValidationResult<T> =
@@ -31,6 +32,30 @@ function optionalNumber(value: unknown): number | null | typeof INVALID {
   if (value === undefined || value === null) return null;
   if (typeof value !== "number" || Number.isNaN(value)) return INVALID;
   return value;
+}
+
+/**
+ * Upper bound for a systolic pressure, in mmHg. Not a clinical threshold: it
+ * only rejects values no cuff can read (typos, unit mix-ups), so the IPS is
+ * never computed from nonsense. The form's 60–300 "looks like a typo" warning
+ * is a separate, non-blocking nudge inside this range.
+ */
+export const PRESSURE_MAX_MMHG = 400;
+
+const OUT_OF_RANGE = Symbol("out-of-range");
+
+// A provided pressure must be a finite number, > 0 and <= PRESSURE_MAX_MMHG.
+// 0 is refused rather than read as "not measured": leave the field empty for
+// that. Non-finite covers `1e999`, which JSON.parse turns into Infinity.
+function optionalPressure(
+  value: unknown,
+): number | null | typeof INVALID | typeof OUT_OF_RANGE {
+  const parsed = optionalNumber(value);
+  if (parsed === null || parsed === INVALID) return parsed;
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > PRESSURE_MAX_MMHG) {
+    return OUT_OF_RANGE;
+  }
+  return parsed;
 }
 
 function optionalBoolean(value: unknown): boolean | typeof INVALID {
@@ -112,10 +137,10 @@ export function validateCreateReport(
     aorte_anevrisme: optionalBoolean(aorte.anevrisme),
     aorte_anevrisme_diametre_mm: optionalNumber(aorte.anevrisme_diametre_mm),
     aorte_findings_text: optionalString(aorte.findings_text),
-    mi_pression_cheville_droite: optionalNumber(mi.pression_cheville_droite),
-    mi_pression_cheville_gauche: optionalNumber(mi.pression_cheville_gauche),
-    mi_pression_bras_droit: optionalNumber(mi.pression_bras_droit),
-    mi_pression_bras_gauche: optionalNumber(mi.pression_bras_gauche),
+    mi_pression_cheville_droite: optionalPressure(mi.pression_cheville_droite),
+    mi_pression_cheville_gauche: optionalPressure(mi.pression_cheville_gauche),
+    mi_pression_bras_droit: optionalPressure(mi.pression_bras_droit),
+    mi_pression_bras_gauche: optionalPressure(mi.pression_bras_gauche),
     mi_findings_text: optionalString(mi.findings_text),
     mi_arteres: validateArteries(mi.arteres),
     conclusion: optionalString(b.conclusion),
@@ -124,6 +149,13 @@ export function validateCreateReport(
   for (const value of Object.values(fields)) {
     if (value === INVALID) {
       return { valid: false, error: "REPORT_FIELD_INVALID" };
+    }
+  }
+  // Wrong type first (above), then out of range: a malformed payload is the
+  // more basic failure and keeps its existing code.
+  for (const value of Object.values(fields)) {
+    if (value === OUT_OF_RANGE) {
+      return { valid: false, error: "PRESSURE_OUT_OF_RANGE" };
     }
   }
 

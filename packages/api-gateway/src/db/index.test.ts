@@ -5,8 +5,20 @@ import {
   ensureExamDateColumn,
   ensureAccessionNumberColumn,
   ensureSexAllowsOther,
+  ensureArchivedAtColumn,
+  ensureNoDeleteTriggers,
+  NEVER_DELETED_TABLES,
 } from "./index.js";
-import { createPatient } from "./patients.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  archivePatient,
+  createPatient,
+  listPatients,
+  listPatientsByExamDate,
+} from "./patients.js";
+import { getReport } from "./reports.js";
 
 describe("db schema", () => {
   it("creates the patients and risk_factors tables", () => {
@@ -210,7 +222,7 @@ describe("db schema", () => {
     expect(patient.exam_date).toBe("2020-01-01");
   });
 
-  it("cascades delete from patients to risk_factors", () => {
+  it("refuses to delete a patient, so its risk_factors are kept", () => {
     const db = createConnection(":memory:");
     const { lastInsertRowid: patientId } = db
       .prepare(
@@ -220,11 +232,16 @@ describe("db schema", () => {
     db.prepare("INSERT INTO risk_factors (patient_id) VALUES (?)").run(
       patientId,
     );
-    db.prepare("DELETE FROM patients WHERE id = ?").run(patientId);
+    expect(() =>
+      db.prepare("DELETE FROM patients WHERE id = ?").run(patientId),
+    ).toThrow(/never deleted/);
+    expect(() =>
+      db.prepare("DELETE FROM risk_factors WHERE patient_id = ?").run(patientId),
+    ).toThrow(/never deleted/);
     const rows = db
       .prepare("SELECT * FROM risk_factors WHERE patient_id = ?")
       .all(patientId);
-    expect(rows).toHaveLength(0);
+    expect(rows).toHaveLength(1);
   });
 
   it("adds an accession_number column to a pre-existing patients table lacking it, backfilling per exam_date", () => {
@@ -337,7 +354,7 @@ describe("db schema", () => {
     expect(report.created_at).toBeTruthy();
   });
 
-  it("cascades delete from patients to reports", () => {
+  it("refuses to delete a patient or a report, so reports are kept", () => {
     const db = createConnection(":memory:");
     const { lastInsertRowid: patientId } = db
       .prepare(
@@ -347,9 +364,14 @@ describe("db schema", () => {
     db.prepare(
       "INSERT INTO reports (patient_id, doctor_name, exam_date) VALUES (?, ?, ?)",
     ).run(patientId, "Dr. Martin", "2026-08-13");
-    db.prepare("DELETE FROM patients WHERE id = ?").run(patientId);
+    expect(() =>
+      db.prepare("DELETE FROM patients WHERE id = ?").run(patientId),
+    ).toThrow(/never deleted/);
+    expect(() =>
+      db.prepare("DELETE FROM reports WHERE patient_id = ?").run(patientId),
+    ).toThrow(/never deleted/);
     const rows = db.prepare("SELECT * FROM reports WHERE patient_id = ?").all(patientId);
-    expect(rows).toHaveLength(0);
+    expect(rows).toHaveLength(1);
   });
 });
 
@@ -446,5 +468,238 @@ describe("ensureSexAllowsOther", () => {
       .prepare("SELECT sql FROM sqlite_master WHERE name = 'patients'")
       .get() as { sql: string };
     expect(after.sql).toBe(before.sql);
+  });
+});
+
+// A database file as the app left it before 2026-12-21: the full pre-archive
+// schema (sex already widened to M/F/O), no `archived_at`, no delete guards,
+// and one patient with a risk-factors entry, a report and an artery row.
+const PRE_ARCHIVE_SCHEMA = `
+  CREATE TABLE patients (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    first_name       TEXT NOT NULL,
+    last_name        TEXT NOT NULL,
+    dob              TEXT NOT NULL,
+    sex              TEXT NOT NULL CHECK (sex IN ('M', 'F', 'O')),
+    exam_date        TEXT NOT NULL DEFAULT CURRENT_DATE,
+    accession_number TEXT NOT NULL DEFAULT '',
+    created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TRIGGER patients_set_updated_at
+  AFTER UPDATE ON patients
+  BEGIN
+    UPDATE patients SET updated_at = datetime('now') WHERE id = NEW.id;
+  END;
+  CREATE TABLE risk_factors (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id    INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    diabetes      INTEGER NOT NULL DEFAULT 0 CHECK (diabetes IN (0, 1)),
+    hypertension  INTEGER NOT NULL DEFAULT 0 CHECK (hypertension IN (0, 1)),
+    cholesterol   INTEGER NOT NULL DEFAULT 0 CHECK (cholesterol IN (0, 1)),
+    obesity       INTEGER NOT NULL DEFAULT 0 CHECK (obesity IN (0, 1)),
+    vertigo       INTEGER NOT NULL DEFAULT 0 CHECK (vertigo IN (0, 1)),
+    carotid_bruit INTEGER NOT NULL DEFAULT 0 CHECK (carotid_bruit IN (0, 1)),
+    avc           INTEGER NOT NULL DEFAULT 0 CHECK (avc IN (0, 1)),
+    smoking       INTEGER NOT NULL DEFAULT 0 CHECK (smoking IN (0, 1)),
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE reports (
+    id                            INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id                    INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_name                   TEXT NOT NULL,
+    exam_date                     TEXT NOT NULL,
+    correspondant_dossier         TEXT NOT NULL DEFAULT '',
+    indication                    TEXT NOT NULL DEFAULT '',
+    tsa_imt_droit                 REAL,
+    tsa_imt_gauche                REAL,
+    tsa_aci_acc_ratio_droit       REAL,
+    tsa_aci_acc_ratio_gauche      REAL,
+    tsa_findings_text             TEXT NOT NULL DEFAULT '',
+    aorte_diametre                TEXT NOT NULL DEFAULT '',
+    aorte_anevrisme               INTEGER NOT NULL DEFAULT 0 CHECK (aorte_anevrisme IN (0, 1)),
+    aorte_anevrisme_diametre_mm   REAL,
+    aorte_findings_text           TEXT NOT NULL DEFAULT '',
+    mi_pression_cheville_droite   REAL,
+    mi_pression_cheville_gauche   REAL,
+    mi_pression_bras_droit        REAL,
+    mi_pression_bras_gauche       REAL,
+    mi_ips_droit                  REAL,
+    mi_ips_gauche                 REAL,
+    mi_findings_text              TEXT NOT NULL DEFAULT '',
+    conclusion                    TEXT NOT NULL DEFAULT '',
+    created_at                    TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE report_arteries (
+    report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+    side      TEXT NOT NULL CHECK (side IN ('droite','gauche')),
+    artery    TEXT NOT NULL,
+    vsm       REAL,
+    spectre   TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (report_id, side, artery)
+  );
+  INSERT INTO patients (first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at)
+    VALUES ('Jean', 'Dupont', '1958-03-12', 'M', '2026-08-13', '20260813-001',
+            '2026-08-13 08:00:00', '2026-08-13 09:00:00');
+  INSERT INTO risk_factors (patient_id, diabetes) VALUES (1, 1);
+  INSERT INTO reports (patient_id, doctor_name, exam_date, conclusion, mi_ips_droit)
+    VALUES (1, 'Dr. Martin', '2026-08-13', 'Conclusion fictive', 0.86);
+  INSERT INTO report_arteries (report_id, side, artery, vsm, spectre)
+    VALUES (1, 'droite', 'afc', 90, 'triphasique');
+`;
+
+describe("upgrading a database created before the archive (2026-12-21)", () => {
+  function withLegacyFile(run: (dbPath: string) => void): void {
+    const dir = mkdtempSync(path.join(tmpdir(), "docdoppler-archive-migration-"));
+    const dbPath = path.join(dir, "docdoppler.sqlite3");
+    try {
+      const legacy = new Database(dbPath);
+      legacy.exec(PRE_ARCHIVE_SCHEMA);
+      legacy.close();
+      run(dbPath);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  function patientColumns(db: Database.Database): string[] {
+    return (db.prepare("PRAGMA table_info(patients)").all() as { name: string }[]).map(
+      (column) => column.name,
+    );
+  }
+
+  it("adds archived_at, keeps every row untouched and every patient active", () => {
+    withLegacyFile((dbPath) => {
+      const db = createConnection(dbPath);
+      try {
+        expect(patientColumns(db)).toContain("archived_at");
+
+        const patient = db.prepare("SELECT * FROM patients WHERE id = 1").get();
+        expect(patient).toEqual({
+          id: 1,
+          first_name: "Jean",
+          last_name: "Dupont",
+          dob: "1958-03-12",
+          sex: "M",
+          exam_date: "2026-08-13",
+          accession_number: "20260813-001",
+          created_at: "2026-08-13 08:00:00",
+          // The migration is an ALTER TABLE, not an UPDATE: the trigger that
+          // bumps updated_at must not have fired.
+          updated_at: "2026-08-13 09:00:00",
+          archived_at: null,
+        });
+        expect(listPatients(db).map((p) => p.id)).toEqual([1]);
+        expect(listPatients(db, { archived: true })).toEqual([]);
+        expect(listPatientsByExamDate(db, "2026-08-13")).toHaveLength(1);
+
+        const report = getReport(db, 1);
+        expect(report?.conclusion).toBe("Conclusion fictive");
+        expect(report?.mi_ips_droit).toBe(0.86);
+        expect(report?.arteres).toEqual({
+          droite: { afc: { vsm: 90, spectre: "triphasique" } },
+        });
+        const riskFactors = db
+          .prepare("SELECT diabetes FROM risk_factors WHERE patient_id = 1")
+          .all();
+        expect(riskFactors).toEqual([{ diabetes: 1 }]);
+        expect(db.pragma("foreign_key_check")).toEqual([]);
+        expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("makes the migrated database refuse every delete, and lets it archive", () => {
+    withLegacyFile((dbPath) => {
+      const db = createConnection(dbPath);
+      try {
+        for (const table of NEVER_DELETED_TABLES) {
+          expect(() => db.prepare(`DELETE FROM ${table}`).run()).toThrow(/never deleted/);
+        }
+        expect(archivePatient(db, 1)?.archived_at).toBeTruthy();
+        expect(listPatients(db)).toEqual([]);
+        expect(getReport(db, 1)?.conclusion).toBe("Conclusion fictive");
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("is idempotent across restarts and keeps an archive date already set", () => {
+    withLegacyFile((dbPath) => {
+      const first = createConnection(dbPath);
+      archivePatient(first, 1);
+      const archivedAt = (
+        first.prepare("SELECT archived_at FROM patients WHERE id = 1").get() as {
+          archived_at: string;
+        }
+      ).archived_at;
+      const schemaBefore = first
+        .prepare("SELECT name, sql FROM sqlite_master ORDER BY name")
+        .all();
+      first.close();
+
+      const second = createConnection(dbPath);
+      try {
+        expect(patientColumns(second).filter((c) => c === "archived_at")).toHaveLength(1);
+        expect(
+          second.prepare("SELECT name, sql FROM sqlite_master ORDER BY name").all(),
+        ).toEqual(schemaBefore);
+        expect(
+          second.prepare("SELECT archived_at FROM patients WHERE id = 1").get(),
+        ).toEqual({ archived_at: archivedAt });
+      } finally {
+        second.close();
+      }
+    });
+  });
+
+  it("ensureArchivedAtColumn alone is a no-op on a current database", () => {
+    const db = createConnection(":memory:");
+    const before = db
+      .prepare("SELECT sql FROM sqlite_master WHERE name = 'patients'")
+      .get();
+    ensureArchivedAtColumn(db);
+    ensureNoDeleteTriggers(db);
+    expect(
+      db.prepare("SELECT sql FROM sqlite_master WHERE name = 'patients'").get(),
+    ).toEqual(before);
+  });
+});
+
+describe("the oldest schema (sex limited to M/F) through createConnection", () => {
+  it("ends with archived_at and the delete guards despite the table rebuild", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "docdoppler-sex-migration-"));
+    const dbPath = path.join(dir, "docdoppler.sqlite3");
+    try {
+      const legacy = new Database(dbPath);
+      legacy.exec(PRE_ARCHIVE_SCHEMA.replace("('M', 'F', 'O')", "('M', 'F')"));
+      legacy.close();
+
+      const db = createConnection(dbPath);
+      try {
+        const patient = db.prepare("SELECT * FROM patients WHERE id = 1").get() as {
+          last_name: string;
+          archived_at: string | null;
+        };
+        expect(patient.last_name).toBe("Dupont");
+        expect(patient.archived_at).toBeNull();
+        expect(getReport(db, 1)?.conclusion).toBe("Conclusion fictive");
+        expect(() => db.prepare("DELETE FROM patients").run()).toThrow(/never deleted/);
+        expect(() =>
+          db
+            .prepare("INSERT INTO patients (first_name, last_name, dob, sex) VALUES (?, ?, ?, ?)")
+            .run("Camille", "Martin", "1970-01-01", "O"),
+        ).not.toThrow();
+        expect(db.pragma("foreign_key_check")).toEqual([]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

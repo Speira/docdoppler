@@ -72,6 +72,53 @@ Consequences of SPA mode to keep in mind when adding routes:
 - No server functions / server routes (`createServerFn`, `server.handlers`):
   there is no Start server in production.
 
+## Patient archive (since 2026-12-21)
+
+A patient is never deleted from the UI or the API — the old "Supprimer le
+patient" button is now **"Archiver le patient"**. Archiving keeps the file and
+every report; see `packages/api-gateway/README.md` "Archive and restore" for
+the server rules.
+
+- **Patient file** (`features/patientFeatures/PatientEdit.tsx`): the archive
+  button sits where delete was, in the action bar, as a plain (not red)
+  action; its confirmation says nothing is removed and returns to the list.
+  An archived file opens **read-only**: `PatientEditorFrame`'s `readOnly` prop
+  wraps the form in one `<fieldset disabled>` and swaps Annuler/Enregistrer
+  for a notice ("Patient archivé le …") plus **"Restaurer le patient"**; an
+  "Archivé" chip (`.status-chip--archived`) sits beside the name; the report
+  history stays, without "Nouveau rapport". Restoring flips the file back to
+  editable in place. `PatientEditHelper.loadPatient` returns
+  `{ values, archivedAt }`.
+- **Patient list** (`PatientList.tsx`): the existing filter select has a
+  fourth entry, **"Patients archivés"** (`?reportFilter=archived` — the URL
+  parameter and the `ReportStatusFilter` type keep their older names). It
+  swaps the table for the archived list (`GET /api/patients?archived=true`),
+  so the route's `loaderDeps` re-runs the loader only when the filter crosses
+  that line. Archived rows show "Archivé le …", keep "Voir rapport", and offer
+  **"Restaurer"** instead of "Nouveau rapport"; a restored row leaves the
+  table at once (local state, no reload). "Tous les patients", the header
+  count and the home-page stats mean active patients only.
+- **Report builder**: `/reports/$patientId` for an archived patient shows a
+  "Patient archivé" notice with a link to the file instead of the form
+  (`ReportBuilderGate`).
+- API errors `PATIENT_ARCHIVED` (409) and `ARCHIVED_FILTER_INVALID` have French
+  labels in `services/patient-service.ts` / `report-service.ts`.
+
+## Pressure bounds in the report form (since 2026-12-21)
+
+The four systolic pressures have two independent checks, both in
+`features/reportFeatures/ips.ts`:
+
+- **Blocking** (form schema in `consts.ts`, mirrors the API's
+  `PRESSURE_OUT_OF_RANGE`): a typed value must be > 0 and ≤ 400 mmHg
+  (`PRESSURE_MAX_MMHG`) — "La pression doit être supérieure à 0 mmHg." /
+  "La pression ne peut pas dépasser 400 mmHg.". An empty field stays allowed.
+- **Advisory, unchanged**: the amber "Valeur inhabituelle — vérifier la
+  saisie" below 60 or above 300, which never blocks saving.
+
+`computeIpsPreview` shows "—" (never `Infinity`/`NaN`) for a zero, negative or
+non-finite pressure, like the server's `computeIps`.
+
 ## Styling
 
 This project uses [Tailwind CSS](https://tailwindcss.com/) for styling.

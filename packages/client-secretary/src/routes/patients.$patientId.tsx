@@ -40,7 +40,7 @@ function RouteComponent() {
     <PatientEdit
       key={id}
       id={id}
-      patientPromise={patient}
+      loadedPatientPromise={patient}
       reportsPromise={reports}
     />
   )

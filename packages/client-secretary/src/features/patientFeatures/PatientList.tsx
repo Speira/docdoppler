@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import {
+  Archive,
+  ArchiveRestore,
   Eye,
   FilePlus,
   Search,
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react'
 import { Suspense, use, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { PatientListHelper } from './PatientListHelper'
 import type {
@@ -18,6 +21,7 @@ import type {
   PatientWithReportStatus,
   ReportStatusFilter,
 } from './PatientListHelper'
+import { apiErrorMessage } from '#/services/patient-service'
 import { reportService } from '#/services/report-service'
 import { formatSex } from '#/lib/sex'
 import { Button } from '#/components/ui/button'
@@ -27,6 +31,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '#/components/ui/select'
@@ -110,9 +115,39 @@ function PatientListView({
   reportFilter: ReportStatusFilter
   onReportFilterChange: (filter: ReportStatusFilter) => void
 }) {
-  const patients = use(patientsPromise)
+  const loadedPatients = use(patientsPromise)
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
+  const archivedView = PatientListHelper.isArchivedView(reportFilter)
+  // A restored patient leaves the archived list at once, without reloading
+  // (and re-suspending) the whole table; the next load confirms it.
+  const [restoredIds, setRestoredIds] = useState<ReadonlySet<number>>(new Set())
+  const [restoringId, setRestoringId] = useState<number | null>(null)
+
+  const patients = useMemo(
+    () =>
+      archivedView
+        ? loadedPatients.filter((patient) => !restoredIds.has(patient.id))
+        : loadedPatients,
+    [loadedPatients, archivedView, restoredIds],
+  )
+
+  async function restore(patient: PatientWithReportStatus) {
+    setRestoringId(patient.id)
+    try {
+      await PatientListHelper.restorePatient(patient.id)
+      setRestoredIds((ids) => new Set(ids).add(patient.id))
+      toast.success(PatientListHelper.formatFullName(patient), {
+        description: t('Patient restauré'),
+      })
+    } catch (error) {
+      toast.error(t('Échec de la restauration'), {
+        description: t(apiErrorMessage(error)),
+      })
+    } finally {
+      setRestoringId(null)
+    }
+  }
 
   const rows = useMemo(() => {
     const byStatus = PatientListHelper.filterByReportStatus(patients, reportFilter)
@@ -139,7 +174,12 @@ function PatientListView({
             {t('Patients')}
           </h1>
           <p className="row-meta mt-1 text-sm" aria-live="polite">
-            {filtersActive
+            {archivedView && query.trim() === ''
+              ? t('{{total}} patient{{plural}} archivé{{plural}}', {
+                  total: patients.length,
+                  plural: PatientListHelper.pluralSuffix(patients.length),
+                })
+              : filtersActive
               ? t('{{shown}} patient{{plural}} sur {{total}}', {
                   shown: rows.length,
                   plural: PatientListHelper.pluralSuffix(rows.length),
@@ -199,20 +239,24 @@ function PatientListView({
               onReportFilterChange(PatientListHelper.parseReportFilter(value))
             }
           >
-            <SelectTrigger className="sm:w-52" aria-label={t('Filtrer par rapport')}>
+            <SelectTrigger className="sm:w-52" aria-label={t('Filtrer les patients')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t('Tous les patients')}</SelectItem>
               <SelectItem value="with">{t('Avec rapport')}</SelectItem>
               <SelectItem value="without">{t('Sans rapport')}</SelectItem>
+              <SelectSeparator />
+              <SelectItem value="archived">{t('Patients archivés')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
 
         <Table>
           <TableCaption className="sr-only">
-            {t('Patients du cabinet, avec la date de leur examen et leur rapport.')}
+            {archivedView
+              ? t('Patients archivés, avec la date de leur examen et leur rapport.')
+              : t('Patients du cabinet, avec la date de leur examen et leur rapport.')}
           </TableCaption>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -265,7 +309,13 @@ function PatientListView({
                 </TableHead>
               </TableRow>
               {group.patients.map((patient) => (
-                <PatientRow key={patient.id} patient={patient} t={t} />
+                <PatientRow
+                  key={patient.id}
+                  patient={patient}
+                  restoring={restoringId === patient.id}
+                  onRestore={restore}
+                  t={t}
+                />
               ))}
             </TableBody>
           ))}
@@ -275,8 +325,21 @@ function PatientListView({
   )
 }
 
-function PatientRow({ patient, t }: { patient: PatientWithReportStatus; t: Translate }) {
+function PatientRow({
+  patient,
+  restoring,
+  onRestore,
+  t,
+}: {
+  patient: PatientWithReportStatus
+  restoring: boolean
+  onRestore: (patient: PatientWithReportStatus) => void
+  t: Translate
+}) {
   const hasReport = patient.latestReportId !== null
+  // An archived file is read-only: its reports can still be opened, but no new
+  // one is started from here — the only other action is putting it back.
+  const archived = patient.archived_at !== null
 
   return (
     <TableRow className="patient-row" data-report={hasReport ? 'ready' : 'pending'}>
@@ -300,6 +363,13 @@ function PatientRow({ patient, t }: { patient: PatientWithReportStatus; t: Trans
             </span>
           </span>
         </Link>
+        {patient.archived_at !== null && (
+          <p className="row-meta mt-0.5 text-xs tabular-nums">
+            {t('Archivé le {{date}}', {
+              date: PatientListHelper.formatDate(patient.archived_at.slice(0, 10)),
+            })}
+          </p>
+        )}
         <div className="mt-1.5 flex items-center gap-2 lg:hidden">
           <ReportStatusChip hasReport={hasReport} t={t} />
         </div>
@@ -312,7 +382,37 @@ function PatientRow({ patient, t }: { patient: PatientWithReportStatus; t: Trans
       </TableCell>
       <TableCell className="py-2.5 pr-4 text-right">
         <div className="flex justify-end gap-1">
-          {patient.latestReportId !== null ? (
+          {archived ? (
+            <>
+              {patient.latestReportId !== null && (
+                <Button asChild size="sm" variant="secondary">
+                  <a
+                    href={reportService.reportPdfUrl(patient.latestReportId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={t('Voir rapport (nouvel onglet)')}
+                  >
+                    <Eye />
+                    <span className="hidden sm:inline">{t('Voir rapport')}</span>
+                  </a>
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={restoring}
+                aria-busy={restoring}
+                aria-label={t('Restaurer {{name}}', {
+                  name: PatientListHelper.formatFullName(patient),
+                })}
+                onClick={() => onRestore(patient)}
+              >
+                <ArchiveRestore />
+                <span className="hidden sm:inline">{t('Restaurer')}</span>
+              </Button>
+            </>
+          ) : patient.latestReportId !== null ? (
             <>
               <Button asChild size="sm" variant="secondary">
                 <a
@@ -374,23 +474,34 @@ function EmptyState({
   t: Translate
 }) {
   const isEmptyPractice = state === 'no-patients'
+  const isEmptyArchive = state === 'no-archived'
 
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
       <span className="row-meta" aria-hidden="true">
         {isEmptyPractice ? (
           <UsersRound className="h-7 w-7" />
+        ) : isEmptyArchive ? (
+          <Archive className="h-7 w-7" />
         ) : (
           <SearchX className="h-7 w-7" />
         )}
       </span>
       <p className="text-base font-semibold">
-        {isEmptyPractice ? t('Aucun patient enregistré') : t('Aucun patient trouvé')}
+        {isEmptyPractice
+          ? t('Aucun patient enregistré')
+          : isEmptyArchive
+            ? t('Aucun patient archivé')
+            : t('Aucun patient trouvé')}
       </p>
       <p className="row-meta max-w-sm text-sm">
         {isEmptyPractice
           ? t('Créez la première fiche patient pour commencer le suivi du cabinet.')
-          : t('Aucun patient ne correspond à la recherche ou au filtre en cours.')}
+          : isEmptyArchive
+            ? t(
+                'Un patient archivé depuis sa fiche apparaît ici. Sa fiche et ses rapports sont conservés et il peut être restauré à tout moment.',
+              )
+            : t('Aucun patient ne correspond à la recherche ou au filtre en cours.')}
       </p>
       {isEmptyPractice ? (
         <Button asChild size="sm" className="mt-1">
@@ -408,7 +519,7 @@ function EmptyState({
           onClick={onClearFilters}
         >
           <X />
-          {t('Effacer les filtres')}
+          {isEmptyArchive ? t('Revenir aux patients actifs') : t('Effacer les filtres')}
         </Button>
       )}
     </div>

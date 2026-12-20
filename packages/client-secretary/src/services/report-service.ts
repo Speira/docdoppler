@@ -91,8 +91,10 @@ export type ReportApiErrorCode =
   | "EXAM_DATE_REQUIRED"
   | "EXAM_DATE_INVALID"
   | "REPORT_FIELD_INVALID"
+  | "PRESSURE_OUT_OF_RANGE"
   | "REPORT_PAGINATION_INVALID"
   | "PATIENT_NOT_FOUND"
+  | "PATIENT_ARCHIVED"
   | "REPORT_NOT_FOUND"
   | "UNKNOWN_ERROR"
 
@@ -102,7 +104,11 @@ export const reportApiErrorLabels: Record<ReportApiErrorCode, string> = {
   EXAM_DATE_INVALID: "La date de l'examen est invalide.",
   REPORT_FIELD_INVALID: "Une valeur du rapport est invalide.",
   REPORT_PAGINATION_INVALID: "La pagination des rapports est invalide.",
+  PRESSURE_OUT_OF_RANGE:
+    "Une pression systolique doit être supérieure à 0 et ne pas dépasser 400 mmHg.",
   PATIENT_NOT_FOUND: "Patient introuvable.",
+  PATIENT_ARCHIVED:
+    "Ce patient est archivé : restaurez-le pour rédiger un nouveau rapport.",
   REPORT_NOT_FOUND: "Rapport introuvable.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
 }

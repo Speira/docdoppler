@@ -11,7 +11,13 @@ function foldAccents(value: string): string {
 
 export type PatientWithReportStatus = PatientRecord & { latestReportId: number | null }
 
-export type ReportStatusFilter = 'all' | 'with' | 'without'
+/**
+ * The list's one filter control. `all`/`with`/`without` narrow the active
+ * patients by report status; `archived` swaps the list for the archived
+ * patients, which the API serves separately and which appear nowhere else.
+ * The name (and the `?reportFilter=` URL parameter) predate `archived`.
+ */
+export type ReportStatusFilter = 'all' | 'with' | 'without' | 'archived'
 
 export type ExamDaySection = 'today' | 'upcoming' | 'past'
 
@@ -34,11 +40,18 @@ function compareNames(a: PatientRecord, b: PatientRecord): number {
  * current search/filter combination excludes everything. The two need
  * different copy and different recovery actions.
  */
-export type PatientListEmptyState = 'no-patients' | 'no-matches'
+export type PatientListEmptyState = 'no-patients' | 'no-archived' | 'no-matches'
 
 export class PatientListHelper {
-  static async listPatientsWithReportStatus(): Promise<PatientWithReportStatus[]> {
-    const patients = await patientService.listPatients()
+  /** Whether a filter value needs the archived list rather than the active one. */
+  static isArchivedView(filter: ReportStatusFilter): boolean {
+    return filter === 'archived'
+  }
+
+  static async listPatientsWithReportStatus(
+    { archived = false }: { archived?: boolean } = {},
+  ): Promise<PatientWithReportStatus[]> {
+    const patients = await patientService.listPatients({ archived })
     // Only the latest report's id is needed per row, so ask for exactly one
     // slim summary rather than downloading every report of every patient.
     const results = await Promise.allSettled(
@@ -69,14 +82,17 @@ export class PatientListHelper {
     patients: PatientWithReportStatus[],
     filter: ReportStatusFilter,
   ): PatientWithReportStatus[] {
-    if (filter === 'all') return patients
+    // `archived` selects which list was loaded, not rows within it.
+    if (filter === 'all' || filter === 'archived') return patients
     return patients.filter((p) =>
       filter === 'with' ? p.latestReportId !== null : p.latestReportId === null,
     )
   }
 
   static parseReportFilter(value: unknown): ReportStatusFilter {
-    return value === 'with' || value === 'without' ? value : 'all'
+    return value === 'with' || value === 'without' || value === 'archived'
+      ? value
+      : 'all'
   }
 
   /**
@@ -129,9 +145,17 @@ export class PatientListHelper {
     query: string,
     filter: ReportStatusFilter,
   ): PatientListEmptyState {
-    return totalCount === 0 && !PatientListHelper.hasActiveFilters(query, filter)
-      ? 'no-patients'
-      : 'no-matches'
+    if (totalCount === 0 && query.trim() === '') {
+      if (filter === 'all') return 'no-patients'
+      // The archive itself is empty — not a search that found nothing in it.
+      if (filter === 'archived') return 'no-archived'
+    }
+    return 'no-matches'
+  }
+
+  /** Puts an archived patient back on the active list and the worklist. */
+  static async restorePatient(id: number): Promise<void> {
+    await patientService.restorePatient(id)
   }
 
   /** French plural mark for the counts rendered next to a number. */

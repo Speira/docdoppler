@@ -6,7 +6,7 @@ import type { PatientRecord } from '#/services/patient-service'
 import type { ReportPage, ReportSummary } from '#/services/report-service'
 
 vi.mock('#/services/patient-service', () => ({
-  patientService: { listPatients: vi.fn() },
+  patientService: { listPatients: vi.fn(), restorePatient: vi.fn() },
 }))
 vi.mock('#/services/report-service', () => ({
   reportService: { listReports: vi.fn() },
@@ -22,6 +22,7 @@ function patient(id: number, overrides: Partial<PatientRecord> = {}): PatientRec
     sex: 'M',
     created_at: '2026-08-25T00:00:00.000Z',
     updated_at: '2026-08-25T00:00:00.000Z',
+    archived_at: null,
     ...overrides,
   }
 }
@@ -60,6 +61,28 @@ describe('PatientListHelper.listPatientsWithReportStatus', () => {
     expect(result[0].latestReportId).toBeNull()
   })
 
+  it('asks for active patients by default and archived ones on request', async () => {
+    vi.mocked(patientService.listPatients).mockResolvedValue([])
+
+    await PatientListHelper.listPatientsWithReportStatus()
+    expect(patientService.listPatients).toHaveBeenLastCalledWith({ archived: false })
+
+    await PatientListHelper.listPatientsWithReportStatus({ archived: true })
+    expect(patientService.listPatients).toHaveBeenLastCalledWith({ archived: true })
+  })
+
+  it('keeps the archive date and the latest report of an archived patient', async () => {
+    const archived = patient(4, { archived_at: '2026-12-21 10:00:00' })
+    vi.mocked(patientService.listPatients).mockResolvedValue([archived])
+    vi.mocked(reportService.listReports).mockResolvedValue(
+      page([{ id: 7 } as never], 1),
+    )
+
+    const result = await PatientListHelper.listPatientsWithReportStatus({ archived: true })
+
+    expect(result).toEqual([{ ...archived, latestReportId: 7 }])
+  })
+
   it('keeps patients aligned with their own report result when results are mixed', async () => {
     vi.mocked(patientService.listPatients).mockResolvedValue([patient(1), patient(2)])
     vi.mocked(reportService.listReports)
@@ -96,18 +119,42 @@ describe('PatientListHelper.filterByReportStatus', () => {
       PatientListHelper.filterByReportStatus([withReport, withoutReport], 'without'),
     ).toEqual([withoutReport])
   })
+
+  it('returns the whole (already archived-only) list for "archived"', () => {
+    expect(
+      PatientListHelper.filterByReportStatus([withReport, withoutReport], 'archived'),
+    ).toEqual([withReport, withoutReport])
+  })
 })
 
 describe('PatientListHelper.parseReportFilter', () => {
-  it('accepts "with" and "without"', () => {
+  it('accepts "with", "without" and "archived"', () => {
     expect(PatientListHelper.parseReportFilter('with')).toBe('with')
     expect(PatientListHelper.parseReportFilter('without')).toBe('without')
+    expect(PatientListHelper.parseReportFilter('archived')).toBe('archived')
   })
 
   it('defaults anything else to "all"', () => {
     expect(PatientListHelper.parseReportFilter(undefined)).toBe('all')
     expect(PatientListHelper.parseReportFilter('bogus')).toBe('all')
     expect(PatientListHelper.parseReportFilter(null)).toBe('all')
+  })
+})
+
+describe('PatientListHelper.isArchivedView', () => {
+  it('is true for the archived filter only', () => {
+    expect(PatientListHelper.isArchivedView('archived')).toBe(true)
+    expect(PatientListHelper.isArchivedView('all')).toBe(false)
+    expect(PatientListHelper.isArchivedView('with')).toBe(false)
+    expect(PatientListHelper.isArchivedView('without')).toBe(false)
+  })
+})
+
+describe('PatientListHelper.restorePatient', () => {
+  it('calls the restore endpoint for that patient', async () => {
+    vi.mocked(patientService.restorePatient).mockResolvedValue(patient(5))
+    await PatientListHelper.restorePatient(5)
+    expect(patientService.restorePatient).toHaveBeenCalledWith(5)
   })
 })
 
@@ -230,6 +277,13 @@ describe('PatientListHelper.emptyState', () => {
 
   it('reports a fruitless search when patients exist but none matched', () => {
     expect(PatientListHelper.emptyState(12, 'zzz', 'all')).toBe('no-matches')
+  })
+
+  it('reports an empty archive, as distinct from a search that found nothing in it', () => {
+    expect(PatientListHelper.emptyState(0, '', 'archived')).toBe('no-archived')
+    expect(PatientListHelper.emptyState(0, '  ', 'archived')).toBe('no-archived')
+    expect(PatientListHelper.emptyState(0, 'zzz', 'archived')).toBe('no-matches')
+    expect(PatientListHelper.emptyState(3, 'zzz', 'archived')).toBe('no-matches')
   })
 })
 

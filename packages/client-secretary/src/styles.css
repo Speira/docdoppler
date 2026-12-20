@@ -401,6 +401,14 @@ a.row-link:hover {
   background: color-mix(in oklab, var(--sea-ink) 6%, transparent);
 }
 
+/* Archived patient: a neutral, outlined state — not an alert. Archiving
+   destroys nothing, so it must not borrow the destructive colour. */
+.status-chip--archived {
+  color: var(--sea-ink-soft);
+  border-color: color-mix(in oklab, var(--sea-ink-soft) 45%, transparent);
+  background: transparent;
+}
+
 /* Patient file -----------------------------------------------------------
    Same island panels and palm accent as the list, so the file and the list
    read as one product rather than two screens. */
@@ -440,16 +448,20 @@ a.row-link:hover {
   background: var(--link-bg-hover);
 }
 
-/* The delete trigger shares a row with Enregistrer, so it must be reachable
-   without shouting: quiet here, with the solid destructive weight spent on
-   the confirmation dialog's own button, where the commitment actually is. */
-.btn-danger-quiet {
-  color: var(--destructive-ink);
+/* Archived patient file: the whole form sits in a disabled fieldset. The
+   risk-factor cards are labels, so they need telling that they no longer
+   react — the ticked ones keep their palm accent, since they are still read. */
+fieldset:disabled .risk-toggle {
+  cursor: default;
 }
 
-.btn-danger-quiet:hover {
-  color: var(--destructive-ink);
-  background: color-mix(in oklab, var(--destructive-ink) 10%, transparent);
+fieldset:disabled .risk-toggle:hover {
+  border-color: var(--line);
+}
+
+fieldset:disabled
+  .risk-toggle:has([data-slot='checkbox'][data-state='checked']):hover {
+  border-color: color-mix(in oklab, var(--palm) 42%, transparent);
 }
 
 /* The form is long; the save button must never be something you scroll to

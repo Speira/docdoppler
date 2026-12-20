@@ -12,6 +12,8 @@ export interface PatientRecord {
   sex: Sex
   created_at: string
   updated_at: string
+  /** Set while the patient is archived (read-only file), `null` when active. */
+  archived_at: string | null
 }
 
 export interface RiskFactorsRecord {
@@ -65,6 +67,8 @@ export type ApiErrorCode =
   | "EXAM_DATE_INVALID"
   | "RISK_FACTOR_VALUE_INVALID"
   | "PATIENT_NOT_FOUND"
+  | "PATIENT_ARCHIVED"
+  | "ARCHIVED_FILTER_INVALID"
   | "UNKNOWN_ERROR"
 
 export const apiErrorLabels: Record<ApiErrorCode, string> = {
@@ -78,6 +82,9 @@ export const apiErrorLabels: Record<ApiErrorCode, string> = {
   EXAM_DATE_INVALID: "La date de l'examen est invalide.",
   RISK_FACTOR_VALUE_INVALID: "Une valeur d'antécédent est invalide.",
   PATIENT_NOT_FOUND: "Patient introuvable.",
+  PATIENT_ARCHIVED:
+    "Ce patient est archivé : restaurez-le pour modifier sa fiche.",
+  ARCHIVED_FILTER_INVALID: "Le filtre des patients archivés est invalide.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
 }
 
@@ -100,8 +107,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export class PatientService {
-  listPatients(): Promise<PatientRecord[]> {
-    return request<PatientRecord[]>("/patients")
+  /** Active patients by default; `{ archived: true }` lists the archived ones instead. */
+  listPatients({ archived = false }: { archived?: boolean } = {}): Promise<PatientRecord[]> {
+    return request<PatientRecord[]>(archived ? "/patients?archived=true" : "/patients")
   }
 
   createPatient(input: CreatePatientInput): Promise<PatientRecord> {
@@ -122,8 +130,16 @@ export class PatientService {
     })
   }
 
-  deletePatient(id: number): Promise<void> {
-    return request<void>(`/patients/${id}`, { method: "DELETE" })
+  /**
+   * There is no delete: archiving takes the patient off the working lists and
+   * the scanner's worklist, and keeps the file and every report.
+   */
+  archivePatient(id: number): Promise<PatientRecord> {
+    return request<PatientRecord>(`/patients/${id}/archive`, { method: "POST" })
+  }
+
+  restorePatient(id: number): Promise<PatientRecord> {
+    return request<PatientRecord>(`/patients/${id}/restore`, { method: "POST" })
   }
 
   addRiskFactors(id: number, input: RiskFactorsInput): Promise<RiskFactorsRecord> {

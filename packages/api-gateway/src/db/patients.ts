@@ -31,6 +31,8 @@ export interface PatientRow {
   accession_number: string;
   created_at: string;
   updated_at: string;
+  /** UTC `YYYY-MM-DD HH:MM:SS` when archived, `null` while active. */
+  archived_at: string | null;
 }
 
 export function formatAccessionNumber(
@@ -108,18 +110,31 @@ export function getPatient(
     | undefined;
 }
 
-export function listPatients(db: Database.Database): PatientRow[] {
+/** Active patients by default; `{ archived: true }` lists the archived ones instead. */
+export function listPatients(
+  db: Database.Database,
+  { archived = false }: { archived?: boolean } = {},
+): PatientRow[] {
+  const condition = archived ? "IS NOT NULL" : "IS NULL";
   return db
-    .prepare("SELECT * FROM patients ORDER BY last_name, first_name")
+    .prepare(
+      `SELECT * FROM patients WHERE archived_at ${condition} ORDER BY last_name, first_name`,
+    )
     .all() as PatientRow[];
 }
 
+/**
+ * The day's worklist as sent to the scanner. Archived patients are left out:
+ * an archived file must not come back as a selectable exam on the ME8.
+ */
 export function listPatientsByExamDate(
   db: Database.Database,
   examDate: string,
 ): PatientRow[] {
   return db
-    .prepare("SELECT * FROM patients WHERE exam_date = ? ORDER BY created_at")
+    .prepare(
+      "SELECT * FROM patients WHERE exam_date = ? AND archived_at IS NULL ORDER BY created_at",
+    )
     .all(examDate) as PatientRow[];
 }
 
@@ -145,9 +160,33 @@ export function updatePatient(
   return getPatient(db, id);
 }
 
-export function deletePatient(db: Database.Database, id: number): boolean {
-  const { changes } = db.prepare("DELETE FROM patients WHERE id = ?").run(id);
-  return changes > 0;
+export function isArchived(patient: PatientRow): boolean {
+  return patient.archived_at !== null;
+}
+
+/**
+ * Archiving replaces deletion: the row, its risk factors and its reports all
+ * stay. Idempotent — archiving an archived patient keeps the original date.
+ */
+export function archivePatient(
+  db: Database.Database,
+  id: number,
+): PatientRow | undefined {
+  db.prepare(
+    "UPDATE patients SET archived_at = datetime('now') WHERE id = ? AND archived_at IS NULL",
+  ).run(id);
+  return getPatient(db, id);
+}
+
+/** Idempotent — restoring an active patient changes nothing. */
+export function restorePatient(
+  db: Database.Database,
+  id: number,
+): PatientRow | undefined {
+  db.prepare(
+    "UPDATE patients SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL",
+  ).run(id);
+  return getPatient(db, id);
 }
 
 export function getLatestRiskFactors(

@@ -85,15 +85,25 @@ function roundTo2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function computeIps(
-  presssionCheville: number | null,
+// One side's IPS needs that side's ankle pressure and BOTH arm pressures (the
+// reference is the higher arm); the other ankle is irrelevant. Returns null —
+// never Infinity or NaN — whenever a ratio would be meaningless: a missing,
+// non-finite, zero or negative pressure. The API validation already refuses
+// those values; this guard is for any other caller.
+export function computeIps(
+  pressionCheville: number | null,
   bras1: number | null,
   bras2: number | null,
 ): number | null {
-  if (presssionCheville === null || bras1 === null || bras2 === null) {
+  if (pressionCheville === null || bras1 === null || bras2 === null) {
     return null;
   }
-  return roundTo2(presssionCheville / Math.max(bras1, bras2));
+  const isUsable = (value: number) => Number.isFinite(value) && value > 0;
+  if (!isUsable(pressionCheville) || !isUsable(bras1) || !isUsable(bras2)) {
+    return null;
+  }
+  const ips = roundTo2(pressionCheville / Math.max(bras1, bras2));
+  return Number.isFinite(ips) ? ips : null;
 }
 
 export function createReport(

@@ -39,6 +39,7 @@ function makePatient(overrides: Partial<PatientRow> = {}): PatientRow {
     accession_number: "20260813-001",
     created_at: "2026-08-13 08:00:00",
     updated_at: "2026-08-13 08:00:00",
+    archived_at: null,
     ...overrides,
   };
 }

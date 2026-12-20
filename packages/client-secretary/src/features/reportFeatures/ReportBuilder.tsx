@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, ExternalLink, FileText } from 'lucide-react'
+import { Archive, ArrowLeft, ExternalLink, FileText } from 'lucide-react'
 import { Fragment, Suspense, use, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -75,12 +75,71 @@ export function ReportBuilder({
 }) {
   return (
     <Suspense fallback={<ReportBuilderSkeleton />}>
-      <ReportBuilderView
+      <ReportBuilderGate
         patientId={patientId}
         patientPromise={patientPromise}
         settingsPromise={settingsPromise}
       />
     </Suspense>
+  )
+}
+
+/**
+ * An archived patient takes no new report (the API answers PATIENT_ARCHIVED),
+ * so the builder is not offered at all: better a clear way back to the file
+ * than a long form whose submit is bound to fail. The links to this screen
+ * are hidden for archived patients; this covers a bookmarked or typed URL.
+ */
+function ReportBuilderGate({
+  patientId,
+  patientPromise,
+  settingsPromise,
+}: {
+  patientId: number
+  patientPromise: Promise<PatientWithRiskFactors>
+  settingsPromise: Promise<ClinicSettingsRecord>
+}) {
+  const patient = use(patientPromise)
+  const { t } = useTranslation()
+
+  if (ReportBuilderHelper.isArchived(patient)) {
+    return (
+      <div className="page-wrap py-16">
+        <div className="island-shell mx-auto flex max-w-md flex-col items-center gap-3 rounded-2xl px-6 py-12 text-center">
+          <span className="row-meta" aria-hidden="true">
+            <Archive className="h-7 w-7" />
+          </span>
+          <h1 className="display-title text-xl font-bold">
+            {t('Patient archivé')}
+          </h1>
+          <p className="row-meta max-w-sm text-sm">
+            {t(
+              '{{name}} est archivé : aucun nouveau rapport ne peut être rédigé. Ses rapports existants restent consultables depuis sa fiche, où il peut aussi être restauré.',
+              {
+                name: `${patient.last_name.toUpperCase()} ${patient.first_name}`,
+              },
+            )}
+          </p>
+          <Button asChild size="sm" variant="secondary" className="mt-1">
+            <Link
+              to="/patients/$patientId"
+              params={{ patientId: String(patientId) }}
+            >
+              <ArrowLeft />
+              {t('Ouvrir la fiche patient')}
+            </Link>
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <ReportBuilderView
+      patientId={patientId}
+      patientPromise={patientPromise}
+      settingsPromise={settingsPromise}
+    />
   )
 }
 

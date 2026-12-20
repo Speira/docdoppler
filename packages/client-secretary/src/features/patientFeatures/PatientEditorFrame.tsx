@@ -14,21 +14,23 @@ import { Button } from '#/components/ui/button'
  * Everything the create and edit screens share: the page header, the form
  * itself, the action bar and both confirmation dialogs. The two screens differ
  * only in their copy, in what they do on submit, and in the extras they slot
- * in (`afterForm` carries the report history, `dangerAction` the delete
- * button) — so those are the only props, and the chrome cannot drift apart
- * between them again.
+ * in (`afterForm` carries the report history, `secondaryAction` the archive
+ * button, `readOnly` the archived state) — so those are the only props, and
+ * the chrome cannot drift apart between them again.
  *
- * Order is header → form → action bar → `afterForm`. Delete lives *in* the
- * action bar rather than in a strip of its own further down: a destructive
- * button placed after the report history reads as though it might delete the
- * reports, when it actually destroys the whole record (patients → risk_factors
- * and → reports → report_arteries are all ON DELETE CASCADE). Sitting inside
- * the form's own bar, between the fields above and the read-only history
- * below, it can only be understood as acting on the record being edited.
+ * Order is header → form → action bar → `afterForm`. Archiving lives *in* the
+ * action bar rather than in a strip of its own further down: placed after the
+ * report history it would read as though it acted on the reports, when it
+ * acts on the file being edited (and keeps every report).
  *
- * Within the bar the destructive action is pinned far left, away from
- * Enregistrer, but rendered last in the DOM so keyboard focus reaches it only
- * after both safe actions — tabbing out of the last field must not land on it.
+ * Within the bar that action is pinned far left, away from Enregistrer, but
+ * rendered last in the DOM so keyboard focus reaches it only after both
+ * everyday actions — tabbing out of the last field must not land on it.
+ *
+ * `readOnly` (an archived patient): every field is disabled through one
+ * native `<fieldset disabled>`, and the bar shows `readOnly.notice` and
+ * `readOnly.action` instead of Annuler / Enregistrer. The API refuses edits
+ * to an archived patient anyway; this makes the screen say so up front.
  */
 export function PatientEditorFrame({
   form,
@@ -39,7 +41,9 @@ export function PatientEditorFrame({
   discard,
   leave,
   afterForm,
-  dangerAction,
+  secondaryAction,
+  titleBadge,
+  readOnly,
 }: {
   form: PatientFormApi
   eyebrow: string
@@ -49,7 +53,10 @@ export function PatientEditorFrame({
   discard: PatientEditorDialogCopy & { onConfirm: () => void }
   leave: PatientEditorDialogCopy
   afterForm?: React.ReactNode
-  dangerAction?: React.ReactNode
+  secondaryAction?: React.ReactNode
+  /** Shown beside the title — the "Archivé" state chip. */
+  titleBadge?: React.ReactNode
+  readOnly?: { notice: React.ReactNode; action: React.ReactNode }
 }) {
   const { t } = useTranslation()
   // The "reset the form" confirmation is pure chrome, so the frame owns it;
@@ -62,9 +69,12 @@ export function PatientEditorFrame({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="island-kicker">{eyebrow}</p>
-          <h1 className="display-title mt-1.5 text-3xl font-bold text-primary">
-            {title}
-          </h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="display-title text-3xl font-bold text-primary">
+              {title}
+            </h1>
+            {titleBadge}
+          </div>
           <p className="row-meta mt-1 text-sm">{subtitle}</p>
         </div>
         <Button asChild variant="outline">
@@ -79,17 +89,34 @@ export function PatientEditorFrame({
         onSubmit={(e) => {
           e.preventDefault()
           e.stopPropagation()
+          if (readOnly) return
           form.handleSubmit()
         }}
       >
-        <PatientForm form={form} />
+        {/* A disabled fieldset disables every control inside it natively,
+            Radix radios and checkboxes included (they render as buttons). */}
+        <fieldset disabled={readOnly !== undefined} className="min-w-0">
+          <PatientForm form={form} />
+        </fieldset>
 
-        <div
-          role="group"
-          aria-label={actionsLabel}
-          className="form-actionbar island-shell mt-6 flex flex-wrap items-center justify-end gap-3 rounded-2xl p-3"
-        >
-          {/* `isValid`, not `canSubmit`: TanStack Form also drives `canSubmit`
+        {readOnly ? (
+          <div
+            role="group"
+            aria-label={actionsLabel}
+            className="form-actionbar island-shell mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3"
+          >
+            <div className="row-meta flex min-w-0 flex-1 basis-64 items-start gap-2 pl-1 text-sm">
+              {readOnly.notice}
+            </div>
+            {readOnly.action}
+          </div>
+        ) : (
+          <div
+            role="group"
+            aria-label={actionsLabel}
+            className="form-actionbar island-shell mt-6 flex flex-wrap items-center justify-end gap-3 rounded-2xl p-3"
+          >
+            {/* `isValid`, not `canSubmit`: TanStack Form also drives `canSubmit`
               false for the entire in-flight `isSubmitting` window (its own
               double-submit guard), so keying this message off it flashed
               "Complétez les champs requis" on every successful save while the
@@ -97,49 +124,50 @@ export function PatientEditorFrame({
               reflects only the field values, so it stays true through a
               submit — the message now only fires for genuinely incomplete or
               invalid fields, which is the only case it's meant to describe. */}
-          <form.Subscribe
-            selector={(state) => [state.isValid, state.isDirty] as const}
-          >
-            {([isValid, isDirty]) =>
-              !isValid && isDirty ? (
-                <p className="text-sm text-destructive" role="status">
-                  {t('Complétez les champs requis pour enregistrer.')}
-                </p>
-              ) : null
-            }
-          </form.Subscribe>
-          <div className="flex gap-2">
-            <form.Subscribe selector={(state) => state.isDirty}>
-              {(isDirty) => (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!isDirty}
-                  onClick={() => setConfirmDiscard(true)}
-                >
-                  {t('Annuler')}
-                </Button>
-              )}
-            </form.Subscribe>
             <form.Subscribe
-              selector={(state) =>
-                [state.canSubmit, state.isSubmitting, state.isDirty] as const
-              }
+              selector={(state) => [state.isValid, state.isDirty] as const}
             >
-              {([canSubmit, isSubmitting, isDirty]) => (
-                <Button type="submit" disabled={!canSubmit || !isDirty}>
-                  <Save />
-                  {isSubmitting ? t('Enregistrement…') : t('Enregistrer')}
-                </Button>
-              )}
+              {([isValid, isDirty]) =>
+                !isValid && isDirty ? (
+                  <p className="text-sm text-destructive" role="status">
+                    {t('Complétez les champs requis pour enregistrer.')}
+                  </p>
+                ) : null
+              }
             </form.Subscribe>
-          </div>
-          {/* Last in the DOM, first on screen: `order-first` keeps it visually
+            <div className="flex gap-2">
+              <form.Subscribe selector={(state) => state.isDirty}>
+                {(isDirty) => (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!isDirty}
+                    onClick={() => setConfirmDiscard(true)}
+                  >
+                    {t('Annuler')}
+                  </Button>
+                )}
+              </form.Subscribe>
+              <form.Subscribe
+                selector={(state) =>
+                  [state.canSubmit, state.isSubmitting, state.isDirty] as const
+                }
+              >
+                {([canSubmit, isSubmitting, isDirty]) => (
+                  <Button type="submit" disabled={!canSubmit || !isDirty}>
+                    <Save />
+                    {isSubmitting ? t('Enregistrement…') : t('Enregistrer')}
+                  </Button>
+                )}
+              </form.Subscribe>
+            </div>
+            {/* Last in the DOM, first on screen: `order-first` keeps it visually
               separated from Enregistrer while `mr-auto` holds the gap open. */}
-          {dangerAction && (
-            <div className="order-first mr-auto">{dangerAction}</div>
-          )}
-        </div>
+            {secondaryAction && (
+              <div className="order-first mr-auto">{secondaryAction}</div>
+            )}
+          </div>
+        )}
       </form>
 
       {afterForm}

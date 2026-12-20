@@ -77,19 +77,33 @@ script and listens on port 3000 on every interface; no authentication, no audit
 log, no backups, no service units, no CI. Firewall openings for 11112/11113 are
 runtime-only.
 
-### Progress (2026-12-07, uncommitted at time of writing)
+### Progress (2026-12-21, branch `feat/production-readiness`)
+
+Nothing below has been checked in a running browser, installed as a service, or
+tried against the ME8 unless stated.
 
 | Task | State | What is left |
 |---|---|---|
-| A4 | Built, 31 tests on synthetic data (`tools/scrub-sr/`) | First run on a real SR, on the clinic machine. Decide whether in-tree `Subject Age` / `Subject Sex` may be kept in a shared sample |
-| A5 | API part done: `pnpm build && pnpm start`, `HOST`/`PORT`/`DATA_DIR`/`DB_PATH`, default bind now `127.0.0.1` | **Frontend serving undecided.** The build is SSR (no `index.html`), frontend and API share route names, and the API URL `http://localhost:3000` is hardcoded in the three frontend services. Recommended: SPA mode served by Express, API under `/api`, relative base URL. Alternative: keep SSR and run a second Node process |
-| B3 | Bind address only (via A5) | CORS (currently `*`), auth rate limit, headers, error handler |
-| B4 | Bridge half done, with a test; two leaks fixed (C-FIND queries at INFO, malformed values quoted in warnings) | API half (no request logging exists yet — do it with B2). `DEBUG` still prints identities by design |
-| B5 | Source-IP allowlist (`BRIDGE_ALLOWED_CALLING_IPS`), `BRIDGE_STORE_BIND_HOST`, rejection log line — loopback-tested only | On-site validation against the ME8 (item added to `packages/dicom-bridge/checklist.md`); topology in `docs/architecture.md`; bind default is still `0.0.0.0` |
-| B6 | Scripts + 37-check test in `deploy/backup/`, GnuPG (age was not available to test) | Key custody decision, disk rotation, failure alerting, install paths, and one restore of a real backup with the real key |
+| A0 | Done — ground rules in `CLAUDE.md` | — |
+| A4 | Built, 31 tests on synthetic data (`tools/scrub-sr/`) | First run on a real SR, on the clinic machine. Decide whether in-tree `Subject Age` / `Subject Sex` may stay in a shared sample |
+| A5 | Done: `pnpm build && pnpm start` serves the SPA and the API (under `/api`) from one process; `HOST`/`PORT`/`DATA_DIR`/`DB_PATH`/`STATIC_DIR` | Hand check in a browser from the second computer (hard reload on deep URLs, redirects, PDF links) |
+| A6 | Units, env examples, permanent firewall procedure in `deploy/systemd/` — statically verified only | First real install; fill the placeholders; DHCP reservations for laptop, second PC and ME8; open the API port to the second PC only while there is no auth |
+| A9 | `deploy/README.md` (update, rollback) | Choose git vs archive as the update channel |
+| B3 | Bind address, CORS removed, JSON 404 for unknown `/api/*` | Auth rate limit, security headers, error handler (with B1) |
+| B4 | Bridge half done, with a test | API half — with B2. `DEBUG` still prints identities by design; units pin `INFO` |
+| B5 | Source-IP allowlist, `BRIDGE_STORE_BIND_HOST`, rejection log line — loopback-tested only | On-site validation (in `packages/dicom-bridge/checklist.md`); topology in `docs/architecture.md` |
+| B6 | Scripts + 37-check test in `deploy/backup/` (GnuPG) | Key custody, disk rotation, failure alerting, one restore of a real backup with the real key |
+| B8 | Received SRs written 0600/0700; opt-in purge `python -m dicom_bridge.purge_sr` (`BRIDGE_SR_RETENTION_DAYS`, unset = off) + daily timer | On the clinic machine: `--fix-permissions` once; copy the parser's samples out before enabling the purge; confirm the period with the doctor (90 days suggested) |
 | C1 | French draft in `docs/compliance/intended-purpose.md` | Not signable until F3 is closed; doctor review |
-| C2 | `docs/compliance/feature-classification.md` written | Update when C3/F3–F5 change behaviour |
+| C2 | `docs/compliance/feature-classification.md` | Keep in step with C3/F3/F4 |
 | D7 | `docs/compliance/data-inventory.md` drafted | Legal-basis column (practice/PRO); doctor review |
+| F1 | Done: delete replaced by archive/restore; `BEFORE DELETE` triggers refuse any delete on patients, risk factors, reports, artery rows; archived patients are read-only and absent from the worklist | Hand check of the archive screens. Removing a test patient by hand now needs the triggers dropped first (API README) |
+| F5 | Done: pressures must be > 0 and ≤ 400 mmHg (API and form); `computeIps` never returns Infinity/NaN | — |
+| F7 | Open | Decide what happens to a patient's raw SRs on archive (today: nothing; the purge removes them by age) |
+| F8 | Done (README warning, units pin `INFO`) | — |
+
+Next: B1 accounts and roles, B2 audit log (hook ready in `changeArchiveState`),
+C3/C4/F2/F3 validation step with a frozen PDF. Then F4, F6, F9 need the doctor.
 
 ### Track A — Containment and install
 

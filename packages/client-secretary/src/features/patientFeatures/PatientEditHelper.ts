@@ -1,9 +1,17 @@
 import { patientService } from '#/services/patient-service'
+import type { PatientWithRiskFactors } from '#/services/patient-service'
 import { formatDateFR } from '#/lib/date'
 import { reportService } from '#/services/report-service'
 import type { ReportPage, ReportSummary } from '#/services/report-service'
 import type { PatientFormValues } from './types'
 import { patientReportHistoryPageSize } from './consts'
+
+/** A patient file as the edit screen needs it: the form values plus its archive state. */
+export type LoadedPatient = {
+  values: PatientFormValues
+  /** When the patient was archived (the file is then read-only), else `null`. */
+  archivedAt: string | null
+}
 
 export class PatientEditHelper {
   /**
@@ -25,8 +33,15 @@ export class PatientEditHelper {
     return Number.isSafeInteger(id) ? id : null
   }
 
-  static async loadPatient(id: number): Promise<PatientFormValues> {
+  static async loadPatient(id: number): Promise<LoadedPatient> {
     const patient = await patientService.getPatient(id)
+    return {
+      values: PatientEditHelper.toFormValues(patient),
+      archivedAt: patient.archived_at,
+    }
+  }
+
+  static toFormValues(patient: PatientWithRiskFactors): PatientFormValues {
     return {
       first_name: patient.first_name,
       last_name: patient.last_name,
@@ -44,8 +59,16 @@ export class PatientEditHelper {
     }
   }
 
-  static async deletePatient(id: number): Promise<void> {
-    await patientService.deletePatient(id)
+  /**
+   * Archiving replaces deletion: nothing is destroyed, the file and its
+   * reports stay readable, and `restorePatient` undoes it.
+   */
+  static async archivePatient(id: number): Promise<void> {
+    await patientService.archivePatient(id)
+  }
+
+  static async restorePatient(id: number): Promise<void> {
+    await patientService.restorePatient(id)
   }
 
   static async updatePatient(id: number, values: PatientFormValues): Promise<number> {

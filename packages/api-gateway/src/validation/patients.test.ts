@@ -3,6 +3,7 @@ import {
   validateCreatePatient,
   validateUpdatePatient,
   validateRiskFactorsEntry,
+  validatePatientListQuery,
 } from "./patients.js";
 
 describe("validateCreatePatient", () => {
@@ -165,5 +166,32 @@ describe("validateRiskFactorsEntry", () => {
       valid: false,
       error: "RISK_FACTOR_VALUE_INVALID",
     });
+  });
+});
+
+describe("validatePatientListQuery", () => {
+  it("defaults to active patients", () => {
+    for (const query of [{}, undefined, { archived: "" }, { archived: "false" }]) {
+      expect(validatePatientListQuery(query)).toEqual({
+        valid: true,
+        data: { archived: false },
+      });
+    }
+  });
+
+  it("selects archived patients on archived=true", () => {
+    expect(validatePatientListQuery({ archived: "true" })).toEqual({
+      valid: true,
+      data: { archived: true },
+    });
+  });
+
+  it("rejects anything else", () => {
+    for (const archived of ["1", "0", "yes", "True", ["true", "false"], { a: "true" }]) {
+      expect(validatePatientListQuery({ archived })).toEqual({
+        valid: false,
+        error: "ARCHIVED_FILTER_INVALID",
+      });
+    }
   });
 });

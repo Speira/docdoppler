@@ -9,7 +9,8 @@ export type ValidationErrorCode =
   | "SEX_REQUIRED"
   | "SEX_INVALID"
   | "EXAM_DATE_INVALID"
-  | "RISK_FACTOR_VALUE_INVALID";
+  | "RISK_FACTOR_VALUE_INVALID"
+  | "ARCHIVED_FILTER_INVALID";
 
 export type ValidationResult<T> =
   | { valid: true; data: T }
@@ -157,4 +158,25 @@ export function validateRiskFactorsEntry(
   }
 
   return { valid: true, data };
+}
+
+export interface PatientListQuery {
+  archived: boolean;
+}
+
+/**
+ * `GET /patients?archived=true|false`. Absent or empty means `false` (active
+ * patients). Anything else is rejected rather than guessed at: silently
+ * falling back to one list when the caller asked for the other would show the
+ * wrong patients.
+ */
+export function validatePatientListQuery(
+  query: unknown,
+): ValidationResult<PatientListQuery> {
+  const { archived } = (query ?? {}) as Record<string, unknown>;
+  if (archived === undefined || archived === "" || archived === "false") {
+    return { valid: true, data: { archived: false } };
+  }
+  if (archived === "true") return { valid: true, data: { archived: true } };
+  return { valid: false, error: "ARCHIVED_FILTER_INVALID" };
 }

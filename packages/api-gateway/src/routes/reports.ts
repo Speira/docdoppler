@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import type Database from "better-sqlite3";
-import { getPatient, getLatestRiskFactors } from "../db/patients.js";
+import { getPatient, getLatestRiskFactors, isArchived } from "../db/patients.js";
 import {
   createReport,
   countReportsByPatient,
@@ -24,8 +24,15 @@ export function createPatientReportsRouter(db: Database.Database): Router {
 
   router.post("/", (req: Request, res: Response) => {
     const patientId = parseId(req.params.id as string);
-    if (patientId === undefined || !getPatient(db, patientId)) {
+    const patient = patientId === undefined ? undefined : getPatient(db, patientId);
+    if (patientId === undefined || !patient) {
       res.status(404).json({ error: "PATIENT_NOT_FOUND" });
+      return;
+    }
+    // An archived file is read-only: its existing reports stay readable (list
+    // and PDF below), but nothing new is added until it is restored.
+    if (isArchived(patient)) {
+      res.status(409).json({ error: "PATIENT_ARCHIVED" });
       return;
     }
     const result = validateCreateReport(req.body);

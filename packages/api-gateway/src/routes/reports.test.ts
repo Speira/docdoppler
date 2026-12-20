@@ -25,6 +25,94 @@ describe("patient reports routes", () => {
   }
 
   describe("POST /patients/:id/reports", () => {
+    it("refuses a new report for an archived patient, then accepts it once restored", async () => {
+      const patient = await createTestPatient();
+      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      const payload = { doctor_name: "Dr. Martin", exam_date: "2026-08-13" };
+
+      const refused = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send(payload);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: "PATIENT_ARCHIVED" });
+      const history = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      expect(history.body.total).toBe(0);
+
+      await supertest(app).post(`/api/patients/${patient.id}/restore`);
+      const accepted = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send(payload);
+      expect(accepted.status).toBe(201);
+    });
+
+    it.each([
+      ["zero", 0],
+      ["a negative value", -120],
+      ["a value above 400 mmHg", 401],
+      ["an absurdly large value", 1e12],
+    ])("rejects %s as a pressure and stores nothing", async (_label, value) => {
+      const patient = await createTestPatient();
+      const response = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send({
+          doctor_name: "Dr. Martin",
+          exam_date: "2026-08-13",
+          membres_inferieurs: {
+            pression_cheville_droite: 120,
+            pression_bras_droit: 130,
+            pression_bras_gauche: value,
+          },
+        });
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: "PRESSURE_OUT_OF_RANGE" });
+      const history = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      expect(history.body.total).toBe(0);
+    });
+
+    it("rejects a pressure that JSON turns into Infinity", async () => {
+      const patient = await createTestPatient();
+      const response = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .set("Content-Type", "application/json")
+        .send(
+          '{"doctor_name":"Dr. Martin","exam_date":"2026-08-13",' +
+            '"membres_inferieurs":{"pression_bras_droit":1e999}}',
+        );
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: "PRESSURE_OUT_OF_RANGE" });
+    });
+
+    it("rejects a non-numeric pressure", async () => {
+      const patient = await createTestPatient();
+      const response = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send({
+          doctor_name: "Dr. Martin",
+          exam_date: "2026-08-13",
+          membres_inferieurs: { pression_cheville_droite: "120" },
+        });
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: "REPORT_FIELD_INVALID" });
+    });
+
+    it("computes one side's IPS from that ankle and both arms, without the other ankle", async () => {
+      const patient = await createTestPatient();
+      const response = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send({
+          doctor_name: "Dr. Martin",
+          exam_date: "2026-08-13",
+          membres_inferieurs: {
+            pression_cheville_droite: 120,
+            pression_bras_droit: 130,
+            pression_bras_gauche: 140,
+          },
+        });
+      expect(response.status).toBe(201);
+      expect(response.body.mi_ips_droit).toBe(0.86);
+      expect(response.body.mi_ips_gauche).toBeNull();
+    });
+
     it("creates a report with the minimal valid payload", async () => {
       const patient = await createTestPatient();
       const response = await supertest(app)

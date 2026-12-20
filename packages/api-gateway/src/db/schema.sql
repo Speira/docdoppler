@@ -7,7 +7,11 @@ CREATE TABLE IF NOT EXISTS patients (
   exam_date        TEXT NOT NULL DEFAULT CURRENT_DATE,
   accession_number TEXT NOT NULL DEFAULT '',
   created_at       TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  -- NULL = active. A patient is never deleted, only archived (and restorable):
+  -- the file and every report stay readable. Existing databases get this
+  -- column from ensureArchivedAtColumn in index.ts.
+  archived_at      TEXT
 );
 
 CREATE TRIGGER IF NOT EXISTS patients_set_updated_at

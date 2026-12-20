@@ -11,7 +11,16 @@ export const Route = createFileRoute('/patients/')({
     const reportFilter = PatientListHelper.parseReportFilter(search.reportFilter)
     return reportFilter === 'all' ? {} : { reportFilter }
   },
-  loader: () => ({ patients: PatientListHelper.listPatientsWithReportStatus() }),
+  // Archived patients are a separate list on the server, so the loader only
+  // re-runs when the filter crosses that line — not between all/with/without.
+  loaderDeps: ({ search }) => ({
+    archived: PatientListHelper.isArchivedView(
+      PatientListHelper.parseReportFilter(search.reportFilter),
+    ),
+  }),
+  loader: ({ deps }) => ({
+    patients: PatientListHelper.listPatientsWithReportStatus(deps),
+  }),
   head: () => ({
     meta: [
       { title: i18next.t('Patients — DocDoppler') },

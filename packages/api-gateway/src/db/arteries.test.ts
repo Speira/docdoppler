@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureNoDeleteTriggers } from "./index.js";
 import { insertArteries, getArteriesForReport, getArteriesForReports } from "./arteries.js";
 import type { Spectre } from "@speira-docdoppler/shared-labels";
 
@@ -58,14 +59,23 @@ describe("report arteries", () => {
     expect(getArteriesForReport(db, 1)).toEqual({});
   });
 
-  it("deletes its rows when the report's patient is deleted", () => {
+  it("keeps its rows: neither the patient, the report nor the row can be deleted", () => {
     const db = makeDb();
+    ensureNoDeleteTriggers(db);
     insertArteries(db, 1, { droite: { afc: { vsm: null, spectre: "triphasique" } } });
-    db.prepare("DELETE FROM patients WHERE id = 1").run();
+    expect(() => db.prepare("DELETE FROM patients WHERE id = 1").run()).toThrow(
+      /never deleted/,
+    );
+    expect(() => db.prepare("DELETE FROM reports WHERE id = 1").run()).toThrow(
+      /never deleted/,
+    );
+    expect(() => db.prepare("DELETE FROM report_arteries").run()).toThrow(
+      /never deleted/,
+    );
     const count = db
       .prepare("SELECT COUNT(*) AS n FROM report_arteries")
       .get() as { n: number };
-    expect(count.n).toBe(0);
+    expect(count.n).toBe(1);
   });
 
   it("rejects a spectre outside the allowed set", () => {

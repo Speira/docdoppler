@@ -69,6 +69,27 @@ describe("GET /worklist", () => {
     expect(response.body[0].additional_patient_history).toBeNull();
   });
 
+  it("leaves archived patients off the scanner's list until they are restored", async () => {
+    const created = await supertest(app).post("/api/patients").send({
+      first_name: "Jean",
+      last_name: "Dupont",
+      dob: "1958-03-12",
+      sex: "M",
+      exam_date: "2026-08-12",
+    });
+    await supertest(app).post(`/api/patients/${created.body.id}/archive`);
+
+    for (const url of ["/worklist?date=2026-08-12", "/api/worklist?date=2026-08-12"]) {
+      const response = await supertest(app).get(url);
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([]);
+    }
+
+    await supertest(app).post(`/api/patients/${created.body.id}/restore`);
+    const restored = await supertest(app).get("/worklist?date=2026-08-12");
+    expect(restored.body).toHaveLength(1);
+  });
+
   it("returns an empty array when no patients match the date", async () => {
     const response = await supertest(app).get("/worklist?date=2026-08-12");
     expect(response.status).toBe(200);

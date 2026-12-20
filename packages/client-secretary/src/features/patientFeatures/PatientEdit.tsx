@@ -1,11 +1,12 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
+  Archive,
+  ArchiveRestore,
   ChevronDown,
   Eye,
   FilePlus,
   FileText,
   LoaderCircle,
-  Trash2,
 } from 'lucide-react'
 import { Suspense, use, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -16,7 +17,7 @@ import { PatientEditorFrame } from './PatientEditorFrame'
 import { PatientListHelper } from './PatientListHelper'
 import { usePatientForm } from './usePatientForm'
 import { usePatientUnsavedGuard } from './usePatientUnsavedGuard'
-import type { PatientFormValues } from './types'
+import type { LoadedPatient } from './PatientEditHelper'
 import { apiErrorMessage } from '#/services/patient-service'
 import {
   reportApiErrorMessage,
@@ -41,18 +42,18 @@ type Translate = ReturnType<typeof useTranslation>['t']
 
 export function PatientEdit({
   id,
-  patientPromise,
+  loadedPatientPromise,
   reportsPromise,
 }: {
   id: number
-  patientPromise: Promise<PatientFormValues>
+  loadedPatientPromise: Promise<LoadedPatient>
   reportsPromise: Promise<ReportPage>
 }) {
   return (
     <Suspense fallback={<PatientEditSkeleton />}>
       <PatientEditForm
         id={id}
-        patientPromise={patientPromise}
+        loadedPatientPromise={loadedPatientPromise}
         reportsPromise={reportsPromise}
       />
     </Suspense>
@@ -81,22 +82,26 @@ function PatientEditSkeleton() {
 
 function PatientEditForm({
   id,
-  patientPromise,
+  loadedPatientPromise,
   reportsPromise,
 }: {
   id: number
-  patientPromise: Promise<PatientFormValues>
+  loadedPatientPromise: Promise<LoadedPatient>
   reportsPromise: Promise<ReportPage>
 }) {
-  const loadedValues = use(patientPromise)
+  const loaded = use(loadedPatientPromise)
   const reportPage = use(reportsPromise)
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [baseline, setBaseline] = useState(loadedValues)
-  const [deleting, setDeleting] = useState(false)
-  // Set just before a deliberate departure (after a delete) so the
+  const [baseline, setBaseline] = useState(loaded.values)
+  // Local once loaded: restoring flips the file back to editable in place,
+  // without reloading the route (and blanking the screen) for one flag.
+  const [archivedAt, setArchivedAt] = useState(loaded.archivedAt)
+  const [changingArchiveState, setChangingArchiveState] = useState(false)
+  // Set just before a deliberate departure (after archiving) so the
   // unsaved-changes guard doesn't challenge it.
   const bypassUnsavedGuard = useRef(false)
+  const patientName = PatientListHelper.formatFullName(baseline)
 
   const form = usePatientForm(baseline, async (values) => {
     try {
@@ -119,20 +124,39 @@ function PatientEditForm({
 
   const guard = usePatientUnsavedGuard(form, bypassUnsavedGuard)
 
-  const handleDelete = async () => {
-    setDeleting(true)
+  const handleArchive = async () => {
+    setChangingArchiveState(true)
     try {
-      await PatientEditHelper.deletePatient(id)
-      toast.success(t('Patient supprimé'))
+      await PatientEditHelper.archivePatient(id)
+      toast.success(patientName, {
+        description: t('Patient archivé — sa fiche et ses rapports sont conservés'),
+      })
       bypassUnsavedGuard.current = true
       navigate({ to: '/patients' })
     } catch (error) {
-      toast.error(t('Échec de la suppression'), {
+      toast.error(t("Échec de l'archivage"), {
         description: t(apiErrorMessage(error)),
       })
-      setDeleting(false)
+      setChangingArchiveState(false)
     }
   }
+
+  const handleRestore = async () => {
+    setChangingArchiveState(true)
+    try {
+      await PatientEditHelper.restorePatient(id)
+      setArchivedAt(null)
+      toast.success(patientName, { description: t('Patient restauré') })
+    } catch (error) {
+      toast.error(t('Échec de la restauration'), {
+        description: t(apiErrorMessage(error)),
+      })
+    } finally {
+      setChangingArchiveState(false)
+    }
+  }
+
+  const archived = archivedAt !== null
 
   return (
     <PatientEditorFrame
@@ -141,7 +165,12 @@ function PatientEditForm({
       eyebrow={t('Fiche patient')}
       // The saved name, not the live field value: the page title should not
       // rewrite itself letter by letter while the name is being corrected.
-      title={PatientListHelper.formatFullName(baseline)}
+      title={patientName}
+      titleBadge={
+        archived ? (
+          <span className="status-chip status-chip--archived">{t('Archivé')}</span>
+        ) : undefined
+      }
       subtitle={
         <>
           {t('Dossier n° {{id}}', { id })}
@@ -153,15 +182,50 @@ function PatientEditForm({
           })}
         </>
       }
-      afterForm={<ReportHistory patientId={id} initialPage={reportPage} t={t} />}
-      dangerAction={
-        <DeletePatientButton
-          patientName={PatientListHelper.formatFullName(baseline)}
-          reportCount={reportPage.total}
-          deleting={deleting}
-          onDelete={handleDelete}
+      afterForm={
+        <ReportHistory
+          patientId={id}
+          initialPage={reportPage}
+          archived={archived}
           t={t}
         />
+      }
+      secondaryAction={
+        <ArchivePatientButton
+          patientName={patientName}
+          reportCount={reportPage.total}
+          archiving={changingArchiveState}
+          onArchive={handleArchive}
+          t={t}
+        />
+      }
+      readOnly={
+        archivedAt !== null
+          ? {
+              notice: (
+                <>
+                  <Archive aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p role="status">
+                    {t(
+                      'Patient archivé le {{date}}. La fiche est en lecture seule et ses rapports restent consultables ; restaurez le patient pour la modifier ou rédiger un nouveau rapport.',
+                      { date: PatientEditHelper.formatReportDate(archivedAt) },
+                    )}
+                  </p>
+                </>
+              ),
+              action: (
+                <Button
+                  type="button"
+                  disabled={changingArchiveState}
+                  aria-busy={changingArchiveState}
+                  onClick={handleRestore}
+                >
+                  <ArchiveRestore />
+                  {t('Restaurer le patient')}
+                </Button>
+              ),
+            }
+          : undefined
       }
       discard={{
         onConfirm: () => form.reset(baseline),
@@ -185,52 +249,46 @@ function PatientEditForm({
 }
 
 /**
- * Deleting a patient cascades: `risk_factors`, then `reports`, then each
- * report's `report_arteries` (see api-gateway's schema.sql). The trigger names
- * the patient rather than saying a bare "Supprimer", and the confirmation
- * spells out the reports that go with it — the panel below this bar lists them,
- * so leaving them unmentioned would imply they survive.
+ * Archiving replaces deletion (2026-12-21): nothing is destroyed. The patient
+ * leaves the working list and the scanner's worklist, the file becomes
+ * read-only, and every report stays readable — the confirmation says so in as
+ * many words, because the panel below this bar lists those reports and the
+ * button used to delete them. It is not styled as a destructive action for
+ * the same reason: it is reversible from the archived patients list.
  */
-function DeletePatientButton({
+function ArchivePatientButton({
   patientName,
   reportCount,
-  deleting,
-  onDelete,
+  archiving,
+  onArchive,
   t,
 }: {
   patientName: string
   reportCount: number
-  deleting: boolean
-  onDelete: () => void
+  archiving: boolean
+  onArchive: () => void
   t: Translate
 }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          className="btn-danger-quiet"
-          disabled={deleting}
-        >
-          <Trash2 />
-          {t('Supprimer le patient')}
+        <Button type="button" variant="ghost" disabled={archiving}>
+          <Archive />
+          {t('Archiver le patient')}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {t('Supprimer définitivement le patient {{name}} ?', {
-              name: patientName,
-            })}
+            {t('Archiver le patient {{name}} ?', { name: patientName })}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {reportCount === 0
               ? t(
-                  'Cette action est irréversible : la fiche patient et ses antécédents seront définitivement supprimés.',
+                  "Rien n'est supprimé : la fiche et ses antécédents sont conservés. Le patient quitte la liste des patients et la liste de travail de l'échographe, et sa fiche passe en lecture seule. Vous pourrez le restaurer à tout moment depuis les patients archivés.",
                 )
               : t(
-                  'Cette action est irréversible : la fiche patient, ses antécédents et ses {{total}} rapport{{plural}} seront définitivement supprimés.',
+                  "Rien n'est supprimé : la fiche, ses antécédents et ses {{total}} rapport{{plural}} sont conservés et restent consultables. Le patient quitte la liste des patients et la liste de travail de l'échographe, et sa fiche passe en lecture seule. Vous pourrez le restaurer à tout moment depuis les patients archivés.",
                   {
                     total: reportCount,
                     plural: PatientListHelper.pluralSuffix(reportCount),
@@ -240,13 +298,9 @@ function DeletePatientButton({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t('Annuler')}</AlertDialogCancel>
-          <AlertDialogAction
-            className="bg-destructive text-white hover:bg-destructive/90"
-            disabled={deleting}
-            onClick={onDelete}
-          >
-            <Trash2 />
-            {t('Supprimer le patient')}
+          <AlertDialogAction disabled={archiving} onClick={onArchive}>
+            <Archive />
+            {t('Archiver le patient')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -257,10 +311,13 @@ function DeletePatientButton({
 function ReportHistory({
   patientId,
   initialPage,
+  archived,
   t,
 }: {
   patientId: number
   initialPage: ReportPage
+  /** An archived file takes no new report; the existing ones stay listed. */
+  archived: boolean
   t: Translate
 }) {
   const [reports, setReports] = useState(initialPage.items)
@@ -316,21 +373,25 @@ function ReportHistory({
                 })}
           </p>
         </div>
-        <Button asChild size="sm" variant="secondary">
-          <Link
-            to="/reports/$patientId"
-            params={{ patientId: String(patientId) }}
-          >
-            <FilePlus />
-            {t('Nouveau rapport')}
-          </Link>
-        </Button>
+        {!archived && (
+          <Button asChild size="sm" variant="secondary">
+            <Link
+              to="/reports/$patientId"
+              params={{ patientId: String(patientId) }}
+            >
+              <FilePlus />
+              {t('Nouveau rapport')}
+            </Link>
+          </Button>
+        )}
       </div>
 
       {reports.length === 0 ? (
         <p className="row-meta flex items-center gap-2 px-4 py-6 text-sm">
           <FileText aria-hidden="true" className="h-4 w-4" />
-          {t('Le premier compte rendu apparaîtra ici une fois rédigé.')}
+          {archived
+            ? t("Aucun compte rendu n'a été rédigé pour ce patient.")
+            : t('Le premier compte rendu apparaîtra ici une fois rédigé.')}
         </p>
       ) : (
         <ul>

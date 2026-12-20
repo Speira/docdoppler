@@ -5,9 +5,25 @@ export function parseOptionalNumber(raw: string): number | null {
   return Number.isNaN(value) ? null : value
 }
 
+// Hard bounds for a systolic pressure (mmHg), mirrored from the API's
+// validation (`PRESSURE_MAX_MMHG` in api-gateway's validation/reports.ts): a
+// value outside them is refused, because no IPS can be computed from it.
+export const PRESSURE_MAX_MMHG = 400
+
+export function isPressureAboveZero(raw: string): boolean {
+  const value = parseOptionalNumber(raw)
+  return value === null || value > 0
+}
+
+export function isPressureWithinMax(raw: string): boolean {
+  const value = parseOptionalNumber(raw)
+  return value === null || value <= PRESSURE_MAX_MMHG
+}
+
 // Sanity range for a raw systolic pressure input (mmHg) — not a clinical
-// threshold, just a "this looks like a typo" nudge. Doesn't apply to, and
-// says nothing about, the calculated IPS ratio.
+// threshold, just a "this looks like a typo" nudge inside the hard bounds
+// above, and never blocking. Doesn't apply to, and says nothing about, the
+// calculated IPS ratio.
 const PLAUSIBLE_PRESSURE_MIN = 60
 const PLAUSIBLE_PRESSURE_MAX = 300
 
@@ -30,5 +46,12 @@ export function computeIpsPreview(
   const brasGauche = parseOptionalNumber(brasGaucheRaw)
   if (cheville === null || brasDroit === null || brasGauche === null)
     return null
-  return Math.round((cheville / Math.max(brasDroit, brasGauche)) * 100) / 100
+  // Same guard as the server: no ratio from a zero, negative or non-finite
+  // pressure — the preview shows "—" rather than Infinity or NaN.
+  const isUsable = (value: number) => Number.isFinite(value) && value > 0
+  if (!isUsable(cheville) || !isUsable(brasDroit) || !isUsable(brasGauche))
+    return null
+  const ips =
+    Math.round((cheville / Math.max(brasDroit, brasGauche)) * 100) / 100
+  return Number.isFinite(ips) ? ips : null
 }

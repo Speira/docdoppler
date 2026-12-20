@@ -109,18 +109,28 @@ Body (`exam_date` optional, everything else required):
 
 `sex` is `"M"`, `"F"` or `"O"` (other — the DICOM code, shown as "Autre" in the UI). `dob` is `YYYY-MM-DD`, must be a real calendar date, not in the future. `exam_date` is `YYYY-MM-DD`, must be a real calendar date; if omitted, defaults server-side to today's date. Unlike `dob`, it may be in the future (advance bookings). `accession_number` is generated server-side (`YYYYMMDD-NNN`, sequenced per `exam_date`) and cannot be set by the caller.
 
-- `201` → the created patient row: `{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at }`
+- `201` → the created patient row: `{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at, archived_at }` (`archived_at` is `null` for an active patient, see "Archive and restore" below)
 - `400` → `FIRST_NAME_REQUIRED` | `LAST_NAME_REQUIRED` | `DOB_REQUIRED` | `DOB_INVALID` | `DOB_IN_FUTURE` | `SEX_REQUIRED` | `SEX_INVALID` | `EXAM_DATE_INVALID`
 
 ### `GET /api/patients`
 
-List all patients, ordered by `last_name` then `first_name`.
+List patients, ordered by `last_name` then `first_name`. **Active patients
+only by default** — archived ones are a separate list.
 
-- `200` → `[{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at }, ...]`
+Query param (optional):
+
+- `archived` — `false`, empty or absent: active patients (`archived_at` is
+  `null`). `true`: archived patients only. There is no "both" value; ask twice.
+
+- `200` → `[{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at, archived_at }, ...]`
+- `400` → `ARCHIVED_FILTER_INVALID` (any other value, or the parameter repeated)
+
+The frontend's home-page counts are built from the default list, so they count
+active patients only.
 
 ### `GET /api/patients/:id`
 
-- `200` → the patient row plus `riskFactors`: the most recent risk-factors entry (see below), or `null` if the patient has none yet.
+- `200` → the patient row plus `riskFactors`: the most recent risk-factors entry (see below), or `null` if the patient has none yet. Works the same for an archived patient (`archived_at` is then set).
 - `404` → `PATIENT_NOT_FOUND`
 
 ### `PATCH /api/patients/:id`
@@ -131,9 +141,60 @@ Body: any subset of `{ first_name, last_name, dob, sex, exam_date }`.
 
 - `200` → the updated patient row
 - `404` → `PATIENT_NOT_FOUND`
+- `409` → `PATIENT_ARCHIVED` (an archived patient is read-only until restored; checked before the body is validated)
 - `400` → same codes as create, for whichever field was sent and is invalid
 
-There is no delete endpoint.
+### Archive and restore (since 2026-12-21)
+
+**There is no delete endpoint, for anything.** `DELETE /api/patients/:id`
+existed until 2026-12-21 and hard-deleted the patient with every report,
+artery row and risk-factors entry (`ON DELETE CASCADE`); it was removed. Any
+`DELETE` request now gets `404 NOT_FOUND`. A patient is **archived** instead:
+
+#### `POST /api/patients/:id/archive`
+
+No body. Sets `archived_at` (UTC, `YYYY-MM-DD HH:MM:SS`). Idempotent — archiving
+an already archived patient changes nothing and keeps the original date.
+
+- `200` → the patient row, `archived_at` set
+- `404` → `PATIENT_NOT_FOUND`
+
+#### `POST /api/patients/:id/restore`
+
+No body. Clears `archived_at`. Idempotent — restoring an active patient
+changes nothing.
+
+- `200` → the patient row, `archived_at: null`
+- `404` → `PATIENT_NOT_FOUND`
+
+What archiving does, and does not do:
+
+| | Active | Archived |
+| --- | --- | --- |
+| `GET /api/patients` (default) | listed | not listed (`?archived=true` lists it) |
+| `GET /worklist` | listed on its exam date | **never listed** — it must not reappear on the scanner |
+| `GET /api/patients/:id`, `GET …/reports`, `GET /api/reports/:id/pdf` | readable | readable, unchanged |
+| `PATCH /api/patients/:id`, `POST …/risk-factors`, `POST …/reports` | allowed | `409 PATIENT_ARCHIVED` |
+
+Nothing is removed from the database by archiving, and nothing else can remove
+it either: as defence in depth, `ensureNoDeleteTriggers` (`src/db/index.ts`)
+installs a `BEFORE DELETE` trigger on `patients`, `risk_factors`, `reports`
+and `report_arteries` that aborts the statement (`… rows are never deleted
+(medical record)`), whatever code issues it. The foreign keys are still
+declared `ON DELETE CASCADE` — turning them into `RESTRICT` would mean
+rebuilding `reports` and `risk_factors` on the live database — but the cascade
+can no longer start. To remove rows by hand (e.g. test patients before go-live)
+the triggers must be dropped first, deliberately, in `sqlite3`; they come back
+at the next start.
+
+An existing database is upgraded on the next start: `ensureArchivedAtColumn`
+adds the nullable column (every existing patient stays active) and the
+triggers are created with `IF NOT EXISTS`. No data is rewritten.
+
+There is no authentication yet, so anyone reaching the API can archive and
+restore. The audit entry for both will be written in `changeArchiveState`
+(`src/routes/patients.ts`) — the single code path behind the two routes
+(roadmap B2).
 
 ## Risk factors
 
@@ -158,6 +219,7 @@ Body: any subset of the boolean fields below. Omitted fields default to `false`.
 
 - `201` → the created entry: `{ id, patient_id, diabetes, hypertension, cholesterol, obesity, vertigo, carotid_bruit, avc, smoking, created_at, updated_at }` (booleans come back as `0`/`1`, matching SQLite storage)
 - `404` → `PATIENT_NOT_FOUND`
+- `409` → `PATIENT_ARCHIVED`
 - `400` → `RISK_FACTOR_VALUE_INVALID` (a field was sent with a non-boolean value)
 
 ## Reports
@@ -231,14 +293,27 @@ the aorta's Normal/Ectasie/Anévrisme band is derived from `diametre` instead
 (see `docs/report-module.md`). They are still accepted and still stored, so the
 columns keep whatever past reports recorded; do not send them in new clients.
 
+Each of the four `membres_inferieurs` pressures is optional (omit it or send
+`null` for "not measured"), but a provided one must be a finite number
+**> 0 and ≤ 400 mmHg** (`PRESSURE_MAX_MMHG`, `src/validation/reports.ts`) —
+otherwise `400 PRESSURE_OUT_OF_RANGE`. `0` is refused, not read as "not
+measured". A non-number (a string, `true`, …) is `400 REPORT_FIELD_INVALID` as
+for every other numeric field. The bound is a typo/unit guard, not a clinical
+threshold; the form's amber "valeur inhabituelle" hint (< 60 or > 300) is a
+separate, non-blocking nudge inside that range.
+
 IPS (`mi_ips_droit`/`mi_ips_gauche`) is **not** an input — the server computes
-it from the four `membres_inferieurs` pressures (ankle ÷ higher of the two
-brachial pressures, confirmed formula, see `docs/report-module.md`) and
-returns it in the response. It's `null` unless all four pressures are given.
+it per side (ankle ÷ higher of the two brachial pressures, confirmed formula,
+see `docs/report-module.md`) and returns it in the response. A side's IPS
+needs **that side's ankle pressure plus both arm pressures**; the other ankle
+is not required, so one side can have an IPS while the other is `null`.
+`computeIps` (`src/db/reports.ts`) returns `null` — never `Infinity` or `NaN` —
+when one of those three values is missing, zero, negative or not finite.
 
 - `201` → the created report row: `{ id, patient_id, doctor_name, exam_date, correspondant_dossier, indication, tsa_imt_droit, tsa_imt_gauche, tsa_aci_acc_ratio_droit, tsa_aci_acc_ratio_gauche, tsa_findings_text, aorte_diametre, aorte_anevrisme, aorte_anevrisme_diametre_mm, aorte_findings_text, mi_pression_cheville_droite, mi_pression_cheville_gauche, mi_pression_bras_droit, mi_pression_bras_gauche, mi_ips_droit, mi_ips_gauche, mi_findings_text, conclusion, created_at, arteres }` (`aorte_anevrisme` comes back as `0`/`1`, matching SQLite storage; `arteres` is the same sparse `{ [side]: { [artery]: { vsm, spectre } } }` shape as the request, reflecting only the artery rows actually stored, and is appended after `created_at` since `createReport` returns `{ ...row, arteres }`)
 - `404` → `PATIENT_NOT_FOUND`
-- `400` → `DOCTOR_NAME_REQUIRED` | `EXAM_DATE_REQUIRED` | `EXAM_DATE_INVALID` | `REPORT_FIELD_INVALID`
+- `409` → `PATIENT_ARCHIVED` (no new report for an archived patient; restore it first)
+- `400` → `DOCTOR_NAME_REQUIRED` | `EXAM_DATE_REQUIRED` | `EXAM_DATE_INVALID` | `REPORT_FIELD_INVALID` | `PRESSURE_OUT_OF_RANGE`
 
 ### `GET /api/patients/:id/reports`
 
@@ -326,12 +401,12 @@ Body: any subset omitted defaults to `""` (or `null` for `mindray_service_date`)
 Read-only, used by the standalone `packages/dicom-bridge` DICOM SCP (see its
 README) — nothing in this app calls it. `date` must be a real calendar date.
 
-- `200` → patients whose `exam_date` matches, ordered by `created_at`: `[{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at, additional_patient_history }, ...]` (empty array if none match)
+- `200` → **active** patients whose `exam_date` matches, ordered by `created_at`: `[{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at, archived_at, additional_patient_history }, ...]` (empty array if none match). Archived patients are never returned (`archived_at` is therefore always `null` here), so they do not appear on the scanner; restoring one brings it back.
   - `additional_patient_history` — the patient's latest risk-factors entry as one French line (`"Diabète, HTA, Tabagisme"`), built by `formatRiskFactorList` from `shared-labels` — the same text and order as the report PDF's "Bilan vasculaire" line. `null` when no factor is set. The bridge maps it to DICOM `AdditionalPatientHistory` (0010,21B0).
 - `400` → `DATE_INVALID` (missing, malformed, or calendar-invalid date)
 
 ## Out of scope (do not assume these exist)
 
-Deleting a patient, editing/deleting a past risk-factors entry, listing full risk-factors history, editing/deleting a past report, search/filter on the patient list. Wiring patient creation into the DICOM worklist bridge is also out of scope here — see `docs/dicom-worklist-bridge.md`.
+Deleting anything (a patient, a risk-factors entry, a report — patients are archived instead, see "Archive and restore"), editing a past risk-factors entry, listing full risk-factors history, editing a past report, search/filter on the patient list beyond `?archived=`. Wiring patient creation into the DICOM worklist bridge is also out of scope here — see `docs/dicom-worklist-bridge.md`.
 
 IPS/ABI calculation is implemented (see the Reports section above) — the formula was confirmed with the doctor, this is not out of scope.

@@ -15,7 +15,52 @@ export function createConnection(dbPath: string): Database.Database {
   ensureExamDateColumn(db);
   ensureAccessionNumberColumn(db);
   ensureSexAllowsOther(db);
+  // After ensureSexAllowsOther on purpose: that migration rebuilds `patients`
+  // from an explicit column list (so it must not run on a table that already
+  // has archived_at) and DROP TABLE takes the table's triggers with it.
+  ensureArchivedAtColumn(db);
+  ensureNoDeleteTriggers(db);
   return db;
+}
+
+// `archived_at` (NULL = active) replaced patient deletion on 2026-12-21.
+// schema.sql's CREATE TABLE IF NOT EXISTS leaves an existing table alone, so a
+// database created before that date gets the column here. Every existing
+// patient stays active: the column is nullable with no default.
+export function ensureArchivedAtColumn(db: Database.Database): void {
+  const columns = db.prepare("PRAGMA table_info(patients)").all() as {
+    name: string;
+  }[];
+  if (!columns.some((column) => column.name === "archived_at")) {
+    db.exec("ALTER TABLE patients ADD COLUMN archived_at TEXT");
+  }
+}
+
+/** Tables whose rows are medical records: the app never deletes from them. */
+export const NEVER_DELETED_TABLES = [
+  "patients",
+  "risk_factors",
+  "reports",
+  "report_arteries",
+] as const;
+
+// Defence in depth behind the API having no delete route: a DELETE on a
+// medical-record table aborts inside SQLite itself, whatever code issued it.
+// The foreign keys are still declared ON DELETE CASCADE (changing that means
+// rebuilding `reports` and `risk_factors` on a live database), but the cascade
+// can no longer start, because the parent row cannot be deleted. Triggers are
+// added with IF NOT EXISTS, so this applies to an existing database as-is.
+// DROP TABLE does not fire them, which the table rebuild above relies on.
+export function ensureNoDeleteTriggers(db: Database.Database): void {
+  for (const table of NEVER_DELETED_TABLES) {
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS ${table}_no_delete
+      BEFORE DELETE ON ${table}
+      BEGIN
+        SELECT RAISE(ABORT, '${table}: rows are never deleted (medical record)');
+      END;
+    `);
+  }
 }
 
 export function ensureExamDateColumn(db: Database.Database): void {

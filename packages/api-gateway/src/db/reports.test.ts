@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createConnection } from "./index.js";
 import { createPatient } from "./patients.js";
 import {
+  computeIps,
   countReportsByPatient,
   createReport,
   getReport,
@@ -266,5 +267,50 @@ describe("countReportsByPatient", () => {
   it("is zero for a patient with no reports", () => {
     const db = createConnection(":memory:");
     expect(countReportsByPatient(db, makePatient(db).id)).toBe(0);
+  });
+});
+
+describe("computeIps", () => {
+  it("divides the ankle pressure by the higher of the two arm pressures", () => {
+    expect(computeIps(120, 130, 140)).toBe(0.86);
+    expect(computeIps(120, 140, 130)).toBe(0.86);
+    expect(computeIps(130, 130, 140)).toBe(0.93);
+    expect(computeIps(140, 140, 140)).toBe(1);
+  });
+
+  it("returns null when a pressure is missing", () => {
+    expect(computeIps(null, 130, 140)).toBeNull();
+    expect(computeIps(120, null, 140)).toBeNull();
+    expect(computeIps(120, 130, null)).toBeNull();
+  });
+
+  it("never returns Infinity or NaN: a zero or negative pressure gives null", () => {
+    expect(computeIps(120, 0, 0)).toBeNull();
+    expect(computeIps(0, 0, 0)).toBeNull();
+    expect(computeIps(120, 0, 140)).toBeNull();
+    expect(computeIps(120, 130, 0)).toBeNull();
+    expect(computeIps(0, 130, 140)).toBeNull();
+    expect(computeIps(120, -130, -140)).toBeNull();
+    expect(computeIps(-120, 130, 140)).toBeNull();
+  });
+
+  it("returns null for non-finite input", () => {
+    expect(computeIps(NaN, 130, 140)).toBeNull();
+    expect(computeIps(120, NaN, 140)).toBeNull();
+    expect(computeIps(120, 130, Infinity)).toBeNull();
+    expect(computeIps(Infinity, 130, 140)).toBeNull();
+    expect(computeIps(Infinity, Infinity, Infinity)).toBeNull();
+  });
+
+  it("stores a null IPS, not a number, when createReport is handed a zero arm pressure", () => {
+    const db = createConnection(":memory:");
+    const patient = makePatient(db);
+    const report = createReport(db, patient.id, {
+      ...FULL_INPUT,
+      mi_pression_bras_droit: 0,
+      mi_pression_bras_gauche: 0,
+    });
+    expect(report.mi_ips_droit).toBeNull();
+    expect(report.mi_ips_gauche).toBeNull();
   });
 });

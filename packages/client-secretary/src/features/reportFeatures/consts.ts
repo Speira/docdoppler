@@ -5,6 +5,11 @@ import {
   MI_SIDES,
   SPECTRE_OPTIONS,
 } from '@speira-docdoppler/shared-labels'
+import {
+  PRESSURE_MAX_MMHG,
+  isPressureAboveZero,
+  isPressureWithinMax,
+} from './ips'
 import { arterySpectreKey, arteryVsmKey } from './types'
 import type {
   MiArterySpectreKey,
@@ -60,6 +65,16 @@ const optionalNumericString = z
     message: 'Doit être un nombre.',
   })
 
+// Blocking, unlike the amber 60–300 "valeur inhabituelle" nudge on the same
+// fields: the API refuses these values (PRESSURE_OUT_OF_RANGE).
+const optionalPressureString = optionalNumericString
+  .refine(isPressureAboveZero, {
+    message: 'La pression doit être supérieure à 0 mmHg.',
+  })
+  .refine(isPressureWithinMax, {
+    message: `La pression ne peut pas dépasser ${PRESSURE_MAX_MMHG} mmHg.`,
+  })
+
 const optionalSpectre = z
   .string()
   .refine(
@@ -93,10 +108,10 @@ export const reportBuilderFormSchema = z.object({
   tsa_findings_text: z.string(),
   aorte_diametre: optionalNumericString,
   aorte_findings_text: z.string(),
-  mi_pression_cheville_droite: optionalNumericString,
-  mi_pression_cheville_gauche: optionalNumericString,
-  mi_pression_bras_droit: optionalNumericString,
-  mi_pression_bras_gauche: optionalNumericString,
+  mi_pression_cheville_droite: optionalPressureString,
+  mi_pression_cheville_gauche: optionalPressureString,
+  mi_pression_bras_droit: optionalPressureString,
+  mi_pression_bras_gauche: optionalPressureString,
   mi_findings_text: z.string(),
   conclusion: z.string(),
   ...arterySchemaShape(),

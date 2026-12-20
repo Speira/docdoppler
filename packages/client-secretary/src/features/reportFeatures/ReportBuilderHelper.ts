@@ -33,6 +33,11 @@ export class ReportBuilderHelper {
     return patientService.getPatient(id)
   }
 
+  /** An archived patient's file is read-only: no new report can be started. */
+  static isArchived(patient: Pick<PatientWithRiskFactors, 'archived_at'>): boolean {
+    return patient.archived_at !== null
+  }
+
   static async loadSettings(): Promise<ClinicSettingsRecord> {
     return settingsService.getSettings()
   }

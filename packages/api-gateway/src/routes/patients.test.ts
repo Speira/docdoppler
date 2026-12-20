@@ -265,35 +265,220 @@ describe("patients routes", () => {
     });
   });
 
-  describe("DELETE /patients/:id", () => {
-    it("deletes a patient and makes it unavailable afterwards", async () => {
-      const created = await supertest(app).post("/api/patients").send({
+  async function createJean(overrides: Record<string, unknown> = {}) {
+    const response = await supertest(app)
+      .post("/api/patients")
+      .send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
+        ...overrides,
       });
-      const response = await supertest(app).delete(
-        `/api/patients/${created.body.id}`,
-      );
-      expect(response.status).toBe(204);
+    return response.body as { id: number };
+  }
 
-      const getResponse = await supertest(app).get(
-        `/api/patients/${created.body.id}`,
-      );
-      expect(getResponse.status).toBe(404);
+  function rowCounts() {
+    const count = (table: string) =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    return {
+      patients: count("patients"),
+      risk_factors: count("risk_factors"),
+      reports: count("reports"),
+      report_arteries: count("report_arteries"),
+    };
+  }
+
+  describe("no route destroys a medical record", () => {
+    it("rejects DELETE on a patient and leaves the file, risk factors and reports intact", async () => {
+      const patient = await createJean();
+      await supertest(app)
+        .post(`/api/patients/${patient.id}/risk-factors`)
+        .send({ diabetes: true });
+      const report = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send({
+          doctor_name: "Dr. Martin",
+          exam_date: "2026-08-13",
+          membres_inferieurs: {
+            arteres: { droite: { afc: { vsm: 90, spectre: "triphasique" } } },
+          },
+        });
+      expect(report.status).toBe(201);
+      const before = rowCounts();
+      expect(before).toEqual({ patients: 1, risk_factors: 1, reports: 1, report_arteries: 1 });
+
+      const response = await supertest(app).delete(`/api/patients/${patient.id}`);
+      expect([404, 405]).toContain(response.status);
+      expect(response.body).toEqual({ error: "NOT_FOUND" });
+
+      expect(rowCounts()).toEqual(before);
+      const stillThere = await supertest(app).get(`/api/patients/${patient.id}`);
+      expect(stillThere.status).toBe(200);
+      expect(stillThere.body.riskFactors.diabetes).toBe(1);
+      const pdf = await supertest(app).get(`/api/reports/${report.body.id}/pdf`);
+      expect(pdf.status).toBe(200);
     });
 
-    it("returns 404 for an unknown patient", async () => {
-      const response = await supertest(app).delete("/api/patients/999");
-      expect(response.status).toBe(404);
-      expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
+    it("rejects DELETE on every other record path too", async () => {
+      const patient = await createJean();
+      const report = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
+      await supertest(app)
+        .post(`/api/patients/${patient.id}/risk-factors`)
+        .send({ diabetes: true });
+      const before = rowCounts();
+
+      for (const url of [
+        "/api/patients",
+        `/api/patients/${patient.id}/reports`,
+        `/api/patients/${patient.id}/reports/${report.body.id}`,
+        `/api/patients/${patient.id}/risk-factors`,
+        `/api/patients/${patient.id}/archive`,
+        `/api/reports/${report.body.id}`,
+        `/api/reports/${report.body.id}/pdf`,
+      ]) {
+        const response = await supertest(app).delete(url);
+        expect([404, 405], url).toContain(response.status);
+      }
+      expect(rowCounts()).toEqual(before);
+    });
+  });
+
+  describe("POST /patients/:id/archive and /restore", () => {
+    it("archives a patient and returns the row with archived_at set", async () => {
+      const patient = await createJean();
+      const response = await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      expect(response.status).toBe(200);
+      expect(response.body.id).toBe(patient.id);
+      expect(response.body.archived_at).toBeTypeOf("string");
     });
 
-    it("returns 404 for a non-numeric id", async () => {
-      const response = await supertest(app).delete("/api/patients/abc");
-      expect(response.status).toBe(404);
-      expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
+    it("is idempotent: archiving twice keeps the first archive date", async () => {
+      const patient = await createJean();
+      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      db.prepare("UPDATE patients SET archived_at = '2020-01-01 10:00:00' WHERE id = ?").run(
+        patient.id,
+      );
+      const again = await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      expect(again.status).toBe(200);
+      expect(again.body.archived_at).toBe("2020-01-01 10:00:00");
+    });
+
+    it("restores an archived patient, and is idempotent on an active one", async () => {
+      const patient = await createJean();
+      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      const restored = await supertest(app).post(`/api/patients/${patient.id}/restore`);
+      expect(restored.status).toBe(200);
+      expect(restored.body.archived_at).toBeNull();
+      const again = await supertest(app).post(`/api/patients/${patient.id}/restore`);
+      expect(again.status).toBe(200);
+      expect(again.body.archived_at).toBeNull();
+    });
+
+    it("returns 404 for an unknown or non-numeric id", async () => {
+      for (const url of [
+        "/api/patients/999/archive",
+        "/api/patients/abc/archive",
+        "/api/patients/999/restore",
+        "/api/patients/abc/restore",
+      ]) {
+        const response = await supertest(app).post(url);
+        expect(response.status, url).toBe(404);
+        expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
+      }
+    });
+
+    it("keeps an archived patient's file and reports readable", async () => {
+      const patient = await createJean();
+      await supertest(app)
+        .post(`/api/patients/${patient.id}/risk-factors`)
+        .send({ smoking: true });
+      const report = await supertest(app)
+        .post(`/api/patients/${patient.id}/reports`)
+        .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
+      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+
+      const file = await supertest(app).get(`/api/patients/${patient.id}`);
+      expect(file.status).toBe(200);
+      expect(file.body.archived_at).toBeTypeOf("string");
+      expect(file.body.riskFactors.smoking).toBe(1);
+
+      const history = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      expect(history.status).toBe(200);
+      expect(history.body.total).toBe(1);
+
+      const pdf = await supertest(app).get(`/api/reports/${report.body.id}/pdf`);
+      expect(pdf.status).toBe(200);
+      expect(pdf.headers["content-type"]).toContain("application/pdf");
+    });
+
+    it("refuses edits to an archived patient until it is restored", async () => {
+      const patient = await createJean();
+      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+
+      const patch = await supertest(app)
+        .patch(`/api/patients/${patient.id}`)
+        .send({ first_name: "Jeanne" });
+      expect(patch.status).toBe(409);
+      expect(patch.body).toEqual({ error: "PATIENT_ARCHIVED" });
+
+      const riskFactors = await supertest(app)
+        .post(`/api/patients/${patient.id}/risk-factors`)
+        .send({ diabetes: true });
+      expect(riskFactors.status).toBe(409);
+      expect(riskFactors.body).toEqual({ error: "PATIENT_ARCHIVED" });
+
+      const unchanged = await supertest(app).get(`/api/patients/${patient.id}`);
+      expect(unchanged.body.first_name).toBe("Jean");
+      expect(unchanged.body.riskFactors).toBeNull();
+
+      await supertest(app).post(`/api/patients/${patient.id}/restore`);
+      const afterRestore = await supertest(app)
+        .patch(`/api/patients/${patient.id}`)
+        .send({ first_name: "Jeanne" });
+      expect(afterRestore.status).toBe(200);
+      expect(afterRestore.body.first_name).toBe("Jeanne");
+    });
+
+    it("answers 409 (not 400) for an invalid edit of an archived patient", async () => {
+      const patient = await createJean();
+      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      const response = await supertest(app)
+        .patch(`/api/patients/${patient.id}`)
+        .send({ sex: "X" });
+      expect(response.status).toBe(409);
+    });
+  });
+
+  describe("GET /patients?archived=", () => {
+    it("lists active patients by default and archived ones on request", async () => {
+      const active = await createJean();
+      const archived = await createJean({ last_name: "Martin" });
+      await supertest(app).post(`/api/patients/${archived.id}/archive`);
+
+      const ids = async (url: string) =>
+        ((await supertest(app).get(url)).body as { id: number }[]).map((p) => p.id);
+
+      expect(await ids("/api/patients")).toEqual([active.id]);
+      expect(await ids("/api/patients?archived=false")).toEqual([active.id]);
+      expect(await ids("/api/patients?archived=")).toEqual([active.id]);
+      expect(await ids("/api/patients?archived=true")).toEqual([archived.id]);
+
+      await supertest(app).post(`/api/patients/${archived.id}/restore`);
+      expect(await ids("/api/patients")).toEqual([active.id, archived.id]);
+      expect(await ids("/api/patients?archived=true")).toEqual([]);
+    });
+
+    it("rejects an unknown value instead of guessing a list", async () => {
+      for (const value of ["1", "yes", "all", "TRUE"]) {
+        const response = await supertest(app).get(`/api/patients?archived=${value}`);
+        expect(response.status, value).toBe(400);
+        expect(response.body).toEqual({ error: "ARCHIVED_FILTER_INVALID" });
+      }
+      const repeated = await supertest(app).get("/api/patients?archived=true&archived=false");
+      expect(repeated.status).toBe(400);
     });
   });
 });
