@@ -2,22 +2,75 @@ Client Secretary
 
 This package from the DocDoppler app is meant to be used by Secretary, the goal is to manage the patients who will be treated for Echodoppler
 
-# Getting Started
+# How it runs
 
-To run this application:
+This is a **single-page app** (TanStack Start in SPA mode, since 2026-12-21).
+Nothing is rendered on a server at runtime: every loader, `beforeLoad` and
+redirect runs in the browser.
 
-```bash
-pnpm install
-pnpm dev
-```
-
-# Building For Production
-
-To build this application for production:
+## Development (two processes)
 
 ```bash
-pnpm build
+# from the repo root, once — never a plain `pnpm install` in this package
+pnpm install --frozen-lockfile
+
+cd packages/api-gateway && pnpm dev        # API on http://127.0.0.1:3000
+cd packages/client-secretary && pnpm dev   # vite on http://localhost:3001
 ```
+
+Open `http://localhost:3001`. The vite dev server proxies `/api` to the API
+(`server.proxy` in `vite.config.ts`), so the browser only ever talks to one
+origin and the API needs no CORS headers. The proxy target defaults to
+`http://127.0.0.1:3000`; override it when the API runs elsewhere:
+
+```bash
+API_PROXY_TARGET=http://127.0.0.1:8080 pnpm dev
+```
+
+If pages show "Une erreur inattendue est survenue.", the API is not running or
+the proxy target is wrong.
+
+## Production build
+
+```bash
+pnpm build   # from the repo root: API type-check + this package's `vite build`
+pnpm start   # api-gateway serves the API and this build on one port
+```
+
+`vite build` writes `dist/client/`: `_shell.html` (the SPA shell, prerendered
+from the root route only — header, footer, no page content) and hashed files
+under `assets/`. `api-gateway` serves that directory and answers every page URL
+with the shell — see `packages/api-gateway/README.md`, "Serving the frontend".
+`dist/server/` is a build by-product used to prerender the shell; nothing runs
+it afterwards.
+
+## Calling the API
+
+All API URLs come from one place, `src/services/api-base.ts`:
+
+```ts
+import { apiUrl } from '#/services/api-base'
+
+fetch(apiUrl('/patients'))          // → /api/patients
+apiUrl(`/reports/${id}/pdf`)        // → /api/reports/12/pdf (PDF links)
+```
+
+The base is the **relative** path `/api` on purpose: the secretary and the
+doctor open the app from their own computers on the clinic LAN, so the browser
+is usually not on the server machine. Never write a host name (`localhost`,
+an IP) into a service or a link.
+
+Consequences of SPA mode to keep in mind when adding routes:
+
+- Loaders run in the browser only, so relative `fetch` URLs are fine and
+  `window`/`document` are available — but the shell is still prerendered once
+  at build time from `__root.tsx`, so the root layout (`SiteHeader`,
+  `SiteFooter`) must not touch browser globals during render.
+- Frontend page routes and API routes share names (`/patients`, `/reports/…`,
+  `/settings`); the `/api` prefix is what tells them apart. Do not add a page
+  route under `/api` or named `/worklist`.
+- No server functions / server routes (`createServerFn`, `server.handlers`):
+  there is no Start server in production.
 
 ## Styling
 
@@ -269,48 +322,6 @@ export const Route = createRootRoute({
 ```
 
 More information on layouts can be found in the [Layouts documentation](https://tanstack.com/router/latest/docs/framework/react/guide/routing-concepts#layouts).
-
-## Server Functions
-
-TanStack Start provides server functions that allow you to write server-side code that seamlessly integrates with your client components.
-
-```tsx
-import { createServerFn } from '@tanstack/react-start'
-
-const getServerTime = createServerFn({
-  method: 'GET',
-}).handler(async () => {
-  return new Date().toISOString()
-})
-
-// Use in a component
-function MyComponent() {
-  const [time, setTime] = useState('')
-
-  useEffect(() => {
-    getServerTime().then(setTime)
-  }, [])
-
-  return <div>Server time: {time}</div>
-}
-```
-
-## API Routes
-
-You can create API routes by using the `server` property in your route definitions:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-import { json } from '@tanstack/react-start'
-
-export const Route = createFileRoute('/api/hello')({
-  server: {
-    handlers: {
-      GET: () => json({ message: 'Hello, World!' }),
-    },
-  },
-})
-```
 
 ## Data Fetching
 

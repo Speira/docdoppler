@@ -1,13 +1,16 @@
 # api-gateway
 
-Local HTTP API for the clinic app. Runs on `http://127.0.0.1:3000` by default.
+Local HTTP server for the clinic app: the JSON API under `/api`, and the built
+`client-secretary` frontend on every other URL — one process, one port. Runs on
+`http://127.0.0.1:3000` by default.
 
 ## Running
 
 | Command | From | What it does |
 | --- | --- | --- |
-| `pnpm start` | repo root or this package | Production start: `tsx src/server.ts`, no file watcher. Runs until stopped (Ctrl+C / SIGTERM closes the HTTP server, then the SQLite file). |
-| `pnpm build` | repo root or this package | Pre-flight check: `tsc --noEmit`. There is no compiled output — see below. |
+| `pnpm start` | repo root or this package | Production start: `tsx src/server.ts`, no file watcher. Serves the API **and** the built frontend. Runs until stopped (Ctrl+C / SIGTERM closes the HTTP server, then the SQLite file). |
+| `pnpm build` | repo root | Type-checks the API (`tsc --noEmit`), then builds the frontend (`vite build` in `client-secretary`, output `packages/client-secretary/dist/client`). |
+| `pnpm build` | this package | API pre-flight check only: `tsc --noEmit`. There is no compiled output for the API — see below. |
 | `pnpm dev` | this package | Development: `tsx watch src/server.ts`, restarts on change. |
 | `pnpm test` | this package (root runs every package's tests) | vitest. |
 
@@ -22,9 +25,41 @@ relative to the source files. Running the sources through `tsx` (the same
 loader as `pnpm dev`, minus the watcher) avoids a bundler and an asset-copy
 step, so `tsx` is a runtime `dependency`, not a dev one.
 
-`pnpm start` serves **the API only**. The `client-secretary` frontend is not
-served by this process yet — it is still run separately (`pnpm dev` in
-`packages/client-secretary`); serving it in production is an open decision.
+### Serving the frontend (since 2026-12-21)
+
+`pnpm start` serves the `client-secretary` SPA build from `STATIC_DIR`
+(`src/app.ts`, `mountFrontend`). No extra dependency — `express.static` plus a
+fallback:
+
+- `/api/*` — the JSON API. An unknown path is `404 {"error":"NOT_FOUND"}`,
+  never HTML.
+- `/worklist` — unprefixed alias of `/api/worklist`, kept because the DICOM
+  bridge's default `BRIDGE_WORKLIST_URL` (validated on site) points at it.
+- `/assets/*` and any other file of the build — served as-is. Hashed files
+  under `/assets` get `Cache-Control: public, max-age=31536000, immutable`;
+  everything else `no-cache`. A missing file (any path with an extension) is a
+  JSON 404, not the shell.
+- every other `GET`/`HEAD` (`/`, `/patients`, `/reports/12`, …) — the SPA shell
+  `_shell.html`, `Cache-Control: no-cache`, so a rebuilt frontend is picked up
+  on the next page load. The client-side router then renders the page.
+
+If the build is missing the server still starts (a warning is logged) and page
+URLs answer `503` with a plain-text message naming `pnpm build`; the API keeps
+working. Building later needs no restart.
+
+The browser is normally **not** on this machine (secretary and doctor each use
+their own computer on the LAN): start with `HOST=0.0.0.0` (or the LAN address)
+and open `http://<server-address>:<PORT>/` from the other computers. The
+frontend only uses relative `/api/...` URLs, so nothing depends on `localhost`.
+
+**No CORS headers are sent** (the previous `Access-Control-Allow-Origin: *` is
+gone). Page and API share one origin in production, and in development the
+vite dev server proxies `/api` to this process, so the browser never makes a
+cross-origin request. Consequence: a tool running in a browser on another
+origin can no longer call the API; server-side callers (the bridge, curl) are
+unaffected.
+
+`createApp(db)` without `{ staticDir }` is API-only (what the tests use).
 
 ### Environment variables
 
@@ -35,9 +70,10 @@ with code 1 before anything is opened.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Interface to listen on — an IP address or host name. The default is reachable from this machine only; set `HOST=0.0.0.0` (or the machine's LAN address) to let other machines on the clinic LAN reach the API. **Before the 2026-12-07 change the server listened on all interfaces.** |
-| `PORT` | `3000` | TCP port, integer 1–65535. Note the frontend services hardcode `http://localhost:3000`. |
+| `PORT` | `3000` | TCP port, integer 1–65535. Changing it also means changing the bridge's `BRIDGE_WORKLIST_URL` and, in development, the frontend's `API_PROXY_TARGET`. |
 | `DATA_DIR` | `packages/api-gateway/data/` | Directory holding the database file `docdoppler.sqlite3`. Created if missing; must be writable. Prefer an absolute path: a relative one resolves against the process working directory, which is `packages/api-gateway` when started through `pnpm start` (even from the repo root). |
 | `DB_PATH` | — | Full path of the SQLite file; wins over `DATA_DIR` when both are set. Must be a file on disk (not `:memory:`, not a directory). |
+| `STATIC_DIR` | `packages/client-secretary/dist/client/` | Directory holding the built frontend (the one containing `_shell.html`). Must be a directory path — a URL or an `.html` file is rejected, and an existing path that is not a directory stops startup. A missing directory is only a warning (see above). Relative values resolve like `DATA_DIR`. |
 
 Example: `HOST=0.0.0.0 PORT=8080 DATA_DIR=/srv/docdoppler pnpm start`.
 
@@ -45,11 +81,17 @@ Startup also fails with a clear message when the data directory cannot be
 created/written, the database cannot be opened, the port is already in use, or
 `HOST` is not an address of this machine.
 
+## HTTP API
+
+Every route below is mounted under **`/api`** (since 2026-12-21; they were at
+the root before). `GET /worklist` alone is also still answered without the
+prefix.
+
 All bodies are JSON. All errors are `{ "error": "CODE_NAME" }` — no message text, no French; the frontend maps codes to French labels.
 
 ## Patients
 
-### `POST /patients`
+### `POST /api/patients`
 
 Create a patient.
 
@@ -70,18 +112,18 @@ Body (`exam_date` optional, everything else required):
 - `201` → the created patient row: `{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at }`
 - `400` → `FIRST_NAME_REQUIRED` | `LAST_NAME_REQUIRED` | `DOB_REQUIRED` | `DOB_INVALID` | `DOB_IN_FUTURE` | `SEX_REQUIRED` | `SEX_INVALID` | `EXAM_DATE_INVALID`
 
-### `GET /patients`
+### `GET /api/patients`
 
 List all patients, ordered by `last_name` then `first_name`.
 
 - `200` → `[{ id, first_name, last_name, dob, sex, exam_date, accession_number, created_at, updated_at }, ...]`
 
-### `GET /patients/:id`
+### `GET /api/patients/:id`
 
 - `200` → the patient row plus `riskFactors`: the most recent risk-factors entry (see below), or `null` if the patient has none yet.
 - `404` → `PATIENT_NOT_FOUND`
 
-### `PATCH /patients/:id`
+### `PATCH /api/patients/:id`
 
 Partial update — send only the fields that changed. Same field rules as create, except `exam_date` is never defaulted here — omit it to leave it unchanged.
 
@@ -95,9 +137,9 @@ There is no delete endpoint.
 
 ## Risk factors
 
-Risk-factors entries are **append-only** — each call creates a new dated entry; there is no update/delete for a past entry, and no endpoint to list the full history (only the latest, via `GET /patients/:id`).
+Risk-factors entries are **append-only** — each call creates a new dated entry; there is no update/delete for a past entry, and no endpoint to list the full history (only the latest, via `GET /api/patients/:id`).
 
-### `POST /patients/:id/risk-factors`
+### `POST /api/patients/:id/risk-factors`
 
 Body: any subset of the boolean fields below. Omitted fields default to `false`.
 
@@ -125,7 +167,7 @@ update/delete endpoint, and a patient can accumulate multiple reports over
 time (re-exams). `exam_date` here is independent of the patient's
 `exam_date` — it's snapshotted at report creation, not looked up live.
 
-### `POST /patients/:id/reports`
+### `POST /api/patients/:id/reports`
 
 Arterial-only scope (TSA / aorte abdominale / membres inférieurs) — see
 `docs/report-module.md`'s 2026-08-17 revision note for why this replaced the
@@ -198,11 +240,11 @@ returns it in the response. It's `null` unless all four pressures are given.
 - `404` → `PATIENT_NOT_FOUND`
 - `400` → `DOCTOR_NAME_REQUIRED` | `EXAM_DATE_REQUIRED` | `EXAM_DATE_INVALID` | `REPORT_FIELD_INVALID`
 
-### `GET /patients/:id/reports`
+### `GET /api/patients/:id/reports`
 
 Paginated and **slim**: a patient file accumulates reports for years, so this
 endpoint returns only what a list view renders and never the artery join. Read
-one full report with `GET /reports/:id/pdf`, or `getReport` in-process.
+one full report with `GET /api/reports/:id/pdf`, or `getReport` in-process.
 
 Query params (both optional):
 
@@ -222,7 +264,7 @@ Query params (both optional):
 - `400` → `REPORT_PAGINATION_INVALID`
 - `404` → `PATIENT_NOT_FOUND` (checked before the query is validated, matching `POST`)
 
-### `GET /reports/:id/pdf`
+### `GET /api/reports/:id/pdf`
 
 - `200` → `Content-Type: application/pdf`, the rendered report: a letterhead
   (doctor identity left, clinic address right — sourced from `clinic_settings`,
@@ -254,11 +296,11 @@ Clinic identity settings are a **singleton** — always exactly one row
 letterhead and TECHNIQUE paragraph (see `docs/report-module.md`'s
 2026-08-24 revision).
 
-### `GET /settings`
+### `GET /api/settings`
 
 - `200` → `{ id: 1, doctor_name, professional_membership, rpps_number, adeli_number, address, mindray_service_date, mindray_characteristics, updated_at }` — all string fields default to `""` and `mindray_service_date` defaults to `null` until first saved.
 
-### `PUT /settings`
+### `PUT /api/settings`
 
 Body: any subset omitted defaults to `""` (or `null` for `mindray_service_date`) — this is a full replace, not a partial patch.
 
@@ -279,7 +321,7 @@ Body: any subset omitted defaults to `""` (or `null` for `mindray_service_date`)
 
 ## Worklist
 
-### `GET /worklist?date=YYYY-MM-DD`
+### `GET /worklist?date=YYYY-MM-DD` (also `GET /api/worklist?date=…`)
 
 Read-only, used by the standalone `packages/dicom-bridge` DICOM SCP (see its
 README) — nothing in this app calls it. `date` must be a real calendar date.

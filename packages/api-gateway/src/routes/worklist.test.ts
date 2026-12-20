@@ -15,14 +15,14 @@ describe("GET /worklist", () => {
   });
 
   it("returns patients matching the given exam_date", async () => {
-    await supertest(app).post("/patients").send({
+    await supertest(app).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
       sex: "M",
       exam_date: "2026-08-12",
     });
-    await supertest(app).post("/patients").send({
+    await supertest(app).post("/api/patients").send({
       first_name: "Other",
       last_name: "Day",
       dob: "1990-01-01",
@@ -38,7 +38,7 @@ describe("GET /worklist", () => {
   });
 
   it("sends the latest risk-factors entry as additional_patient_history text", async () => {
-    const created = await supertest(app).post("/patients").send({
+    const created = await supertest(app).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
@@ -46,10 +46,10 @@ describe("GET /worklist", () => {
       exam_date: "2026-08-12",
     });
     await supertest(app)
-      .post(`/patients/${created.body.id}/risk-factors`)
+      .post(`/api/patients/${created.body.id}/risk-factors`)
       .send({ diabetes: true, hypertension: true });
     await supertest(app)
-      .post(`/patients/${created.body.id}/risk-factors`)
+      .post(`/api/patients/${created.body.id}/risk-factors`)
       .send({ smoking: true, hypertension: true });
 
     const response = await supertest(app).get("/worklist?date=2026-08-12");
@@ -57,7 +57,7 @@ describe("GET /worklist", () => {
   });
 
   it("sends additional_patient_history null when no risk factor is recorded", async () => {
-    await supertest(app).post("/patients").send({
+    await supertest(app).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
@@ -85,5 +85,21 @@ describe("GET /worklist", () => {
     const response = await supertest(app).get("/worklist?date=12-08-2026");
     expect(response.status).toBe(400);
     expect(response.body).toEqual({ error: "DATE_INVALID" });
+  });
+
+  it("answers identically under /api/worklist", async () => {
+    await supertest(app).post("/api/patients").send({
+      first_name: "Jean",
+      last_name: "Dupont",
+      dob: "1958-03-12",
+      sex: "M",
+      exam_date: "2026-08-12",
+    });
+
+    const legacy = await supertest(app).get("/worklist?date=2026-08-12");
+    const prefixed = await supertest(app).get("/api/worklist?date=2026-08-12");
+    expect(prefixed.status).toBe(200);
+    expect(prefixed.body).toEqual(legacy.body);
+    expect(prefixed.body).toHaveLength(1);
   });
 });

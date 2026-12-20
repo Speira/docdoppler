@@ -7,12 +7,13 @@ non-negotiable constraints before making changes.
 
 ## Packages
 
-- **`packages/api-gateway`** — Node/Express + SQLite backend. `pnpm dev` runs it on `http://localhost:3000`. See its README for the HTTP API.
+- **`packages/api-gateway`** — Node/Express + SQLite backend. `pnpm dev` runs it on `http://127.0.0.1:3000`; routes are under `/api`. See its README for the HTTP API.
 - **`packages/client-secretary`** — React/TanStack Start frontend: secretary intake screen and doctor report builder (`/reports`). Routes (`src/routes/`) are thin — logic lives in `src/features/<name>Features/`:
   - `/` → `homeFeatures/Home.tsx` — landing page (nav cards + stats)
   - `/patients` → `patientFeatures/PatientList.tsx` — patient list
-  - `/patients/add` → `patientFeatures/PatientCreate.tsx` / `PatientEdit.tsx` — create (no `?id=`) or edit (`?id=`) a patient
-  - `/reports` → `reportFeatures/ReportList.tsx` — patients + latest report
+  - `/patients/add` → `patientFeatures/PatientCreate.tsx` — create a patient
+  - `/patients/$patientId` → `patientFeatures/PatientEdit.tsx` — edit, report history
+  - `/reports` → redirects to `/patients`
   - `/reports/$patientId` → `reportFeatures/ReportBuilder.tsx` — findings entry + PDF
   - `/settings` → `settingsFeatures/SettingsForm.tsx` — clinic identity settings
 - **`packages/shared-labels`** — shared French label constants (vessel sections, risk factors) used by both `api-gateway`'s PDF generation and `client-secretary`'s report builder form.
@@ -34,14 +35,22 @@ cd packages/api-gateway && pnpm dev
 cd packages/client-secretary && pnpm dev
 ```
 
-Production start (API only for now): from the repo root, `pnpm build && pnpm start`
-(no watcher). Configure with env vars: `HOST` (default `127.0.0.1` — set
-`0.0.0.0` or the LAN address for access from another machine; this default also
-applies to `pnpm dev` since 2026-12-07), `PORT` (default 3000), `DATA_DIR` or
-`DB_PATH` (default `packages/api-gateway/data/docdoppler.sqlite3`). Invalid
-values stop startup with a clear error — see `packages/api-gateway/README.md`.
-The frontend is not yet served by `pnpm start`; run it separately until the
-serving option is chosen (see `docs/roadmap.md`, task A5).
+Production — one process, one port, API and frontend together (always install
+with `pnpm install --frozen-lockfile`: some TanStack packages are pinned to
+`latest` and a plain install upgrades them):
+
+```bash
+pnpm build                 # API type-check + frontend build (packages/client-secretary/dist/client)
+HOST=0.0.0.0 pnpm start    # then open http://<server-address>:3000/ from any computer on the clinic LAN
+```
+
+The frontend is a single-page app served by `api-gateway`; the JSON API lives
+under `/api` (`/worklist` is also kept unprefixed for the DICOM bridge). `HOST`
+defaults to `127.0.0.1` (this machine only). See `packages/api-gateway/README.md`
+for `HOST`, `PORT`, `DATA_DIR`, `DB_PATH`, `STATIC_DIR`. In development the vite
+dev server (port 3001) proxies `/api` to the API (`API_PROXY_TARGET` to change
+the target); `http://localhost:3000/` then shows the last production build, not
+the live dev frontend.
 
 Other top-level directories:
 

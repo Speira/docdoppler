@@ -15,11 +15,18 @@ export const DEFAULT_DATA_DIR = fileURLToPath(
   new URL("../data/", import.meta.url),
 );
 
+// Where `vite build` puts the frontend (TanStack Start SPA mode).
+export const DEFAULT_STATIC_DIR = fileURLToPath(
+  new URL("../../client-secretary/dist/client", import.meta.url),
+);
+
 export type ServerConfig = {
   host: string;
   port: number;
   /** Absolute path of the SQLite file. */
   dbPath: string;
+  /** Absolute path of the built frontend served alongside the API. */
+  staticDir: string;
 };
 
 export class ConfigError extends Error {
@@ -87,10 +94,30 @@ function parseDbPath(env: Env): string {
   );
 }
 
+// Directory of the built frontend. Only its shape is checked here; whether it
+// exists is checked at startup (a missing build is a warning, not an error).
+function parseStaticDir(env: Env): string {
+  const staticDir = read(env, "STATIC_DIR");
+  if (staticDir === undefined) return DEFAULT_STATIC_DIR;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(staticDir)) {
+    throw new ConfigError(
+      `STATIC_DIR="${staticDir}" is not supported: it must be a directory path on disk, not a URL.`,
+    );
+  }
+  if (/\.html?$/i.test(staticDir)) {
+    throw new ConfigError(
+      `STATIC_DIR="${staticDir}" looks like a file: it must name the directory ` +
+        `holding the built frontend (the one containing _shell.html).`,
+    );
+  }
+  return path.resolve(staticDir);
+}
+
 export function loadConfig(env: Env = process.env): ServerConfig {
   return {
     host: parseHost(env),
     port: parsePort(env),
     dbPath: parseDbPath(env),
+    staticDir: parseStaticDir(env),
   };
 }

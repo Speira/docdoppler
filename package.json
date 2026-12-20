@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "build": "pnpm --filter @speira-docdoppler/api-gateway run build",
+    "build": "pnpm --filter @speira-docdoppler/api-gateway run build && pnpm --filter @speira-docdoppler/client-secretary run build",
     "start": "pnpm --filter @speira-docdoppler/api-gateway run start",
     "typecheck": "pnpm --filter @speira-docdoppler/api-gateway run typecheck",
     "test": "pnpm -r run test"

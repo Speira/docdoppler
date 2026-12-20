@@ -16,7 +16,7 @@ describe("settings routes", () => {
 
   describe("GET /settings", () => {
     it("returns the empty singleton row before anything is saved", async () => {
-      const response = await supertest(app).get("/settings");
+      const response = await supertest(app).get("/api/settings");
       expect(response.status).toBe(200);
       expect(response.body.id).toBe(1);
       expect(response.body.doctor_name).toBe("");
@@ -25,7 +25,7 @@ describe("settings routes", () => {
 
   describe("PUT /settings", () => {
     it("saves and returns the updated settings", async () => {
-      const response = await supertest(app).put("/settings").send({
+      const response = await supertest(app).put("/api/settings").send({
         doctor_name: "Dr Pembele",
         professional_membership: "Membre de la société française de radiologie",
         rpps_number: "12345678901",
@@ -38,13 +38,13 @@ describe("settings routes", () => {
       expect(response.body.doctor_name).toBe("Dr Pembele");
       expect(response.body.mindray_service_date).toBe("2020-03-01");
 
-      const getResponse = await supertest(app).get("/settings");
+      const getResponse = await supertest(app).get("/api/settings");
       expect(getResponse.body.doctor_name).toBe("Dr Pembele");
     });
 
     it("rejects a malformed mindray_service_date", async () => {
       const response = await supertest(app)
-        .put("/settings")
+        .put("/api/settings")
         .send({ mindray_service_date: "not-a-date" });
       expect(response.status).toBe(400);
       expect(response.body.error).toBe("MINDRAY_SERVICE_DATE_INVALID");

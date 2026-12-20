@@ -1,6 +1,5 @@
+import { apiUrl } from "#/services/api-base"
 import { ApiError } from "./api-error"
-
-const API_BASE_URL = "http://localhost:3000"
 
 export interface TsaInput {
   imt_droit?: number | null
@@ -115,7 +114,7 @@ export function reportApiErrorMessage(error: unknown): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(apiUrl(path), {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   })
@@ -145,7 +144,7 @@ export class ReportService {
   }
 
   reportPdfUrl(reportId: number): string {
-    return `${API_BASE_URL}/reports/${reportId}/pdf`
+    return apiUrl(`/reports/${reportId}/pdf`)
   }
 }
 

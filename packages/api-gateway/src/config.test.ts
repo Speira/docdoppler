@@ -4,6 +4,7 @@ import {
   ConfigError,
   DB_FILE_NAME,
   DEFAULT_DATA_DIR,
+  DEFAULT_STATIC_DIR,
   loadConfig,
 } from "./config.js";
 
@@ -13,6 +14,7 @@ describe("loadConfig", () => {
       host: "127.0.0.1",
       port: 3000,
       dbPath: path.join(DEFAULT_DATA_DIR, DB_FILE_NAME),
+      staticDir: DEFAULT_STATIC_DIR,
     });
   });
 
@@ -23,7 +25,7 @@ describe("loadConfig", () => {
   });
 
   it("treats empty variables as unset", () => {
-    expect(loadConfig({ HOST: "", PORT: " ", DATA_DIR: "", DB_PATH: "" })).toEqual(
+    expect(loadConfig({ HOST: "", PORT: " ", DATA_DIR: "", DB_PATH: "", STATIC_DIR: "" })).toEqual(
       loadConfig({}),
     );
   });
@@ -77,6 +79,28 @@ describe("loadConfig", () => {
     "rejects DB_PATH=%s",
     (dbPath) => {
       expect(() => loadConfig({ DB_PATH: dbPath })).toThrow(/DB_PATH=/);
+    },
+  );
+
+  it("defaults the frontend directory to client-secretary's build output", () => {
+    expect(loadConfig({}).staticDir).toBe(
+      path.resolve(import.meta.dirname, "../../client-secretary/dist/client"),
+    );
+  });
+
+  it("resolves STATIC_DIR to an absolute path", () => {
+    expect(loadConfig({ STATIC_DIR: "/srv/docdoppler/www" }).staticDir).toBe(
+      path.resolve("/srv/docdoppler/www"),
+    );
+    expect(loadConfig({ STATIC_DIR: "some/www" }).staticDir).toBe(
+      path.resolve("some/www"),
+    );
+  });
+
+  it.each(["http://localhost:3001", "file:///srv/www", "/srv/www/_shell.html"])(
+    "rejects STATIC_DIR=%s",
+    (staticDir) => {
+      expect(() => loadConfig({ STATIC_DIR: staticDir })).toThrow(/STATIC_DIR=/);
     },
   );
 });

@@ -16,7 +16,7 @@ describe("patients routes", () => {
 
   describe("POST /patients", () => {
     it("creates a patient", async () => {
-      const response = await supertest(app).post("/patients").send({
+      const response = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
@@ -28,7 +28,7 @@ describe("patients routes", () => {
     });
 
     it("defaults exam_date to today when omitted", async () => {
-      const response = await supertest(app).post("/patients").send({
+      const response = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
@@ -40,7 +40,7 @@ describe("patients routes", () => {
     });
 
     it("accepts an explicit exam_date for advance bookings", async () => {
-      const response = await supertest(app).post("/patients").send({
+      const response = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
@@ -52,7 +52,7 @@ describe("patients routes", () => {
     });
 
     it("rejects a malformed exam_date", async () => {
-      const response = await supertest(app).post("/patients").send({
+      const response = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
@@ -64,7 +64,7 @@ describe("patients routes", () => {
     });
 
     it("rejects a payload missing first_name", async () => {
-      const response = await supertest(app).post("/patients").send({
+      const response = await supertest(app).post("/api/patients").send({
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
@@ -76,19 +76,19 @@ describe("patients routes", () => {
 
   describe("GET /patients", () => {
     it("lists patients ordered by last name", async () => {
-      await supertest(app).post("/patients").send({
+      await supertest(app).post("/api/patients").send({
         first_name: "Bernard",
         last_name: "Martin",
         dob: "1970-01-01",
         sex: "M",
       });
-      await supertest(app).post("/patients").send({
+      await supertest(app).post("/api/patients").send({
         first_name: "Alice",
         last_name: "Durand",
         dob: "1980-01-01",
         sex: "F",
       });
-      const response = await supertest(app).get("/patients");
+      const response = await supertest(app).get("/api/patients");
       expect(response.status).toBe(200);
       expect(
         response.body.map((p: { last_name: string }) => p.last_name),
@@ -98,27 +98,27 @@ describe("patients routes", () => {
 
   describe("GET /patients/:id", () => {
     it("returns the patient with riskFactors null when none exist", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app).get(
-        `/patients/${created.body.id}`,
+        `/api/patients/${created.body.id}`,
       );
       expect(response.status).toBe(200);
       expect(response.body.riskFactors).toBeNull();
     });
 
     it("returns 404 for an unknown patient", async () => {
-      const response = await supertest(app).get("/patients/999");
+      const response = await supertest(app).get("/api/patients/999");
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
 
     it("returns 404 for a non-numeric id", async () => {
-      const response = await supertest(app).get("/patients/not-a-number");
+      const response = await supertest(app).get("/api/patients/not-a-number");
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
@@ -126,14 +126,14 @@ describe("patients routes", () => {
 
   describe("PATCH /patients/:id", () => {
     it("updates only the provided fields", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app)
-        .patch(`/patients/${created.body.id}`)
+        .patch(`/api/patients/${created.body.id}`)
         .send({ first_name: "Jeanne" });
       expect(response.status).toBe(200);
       expect(response.body.first_name).toBe("Jeanne");
@@ -142,21 +142,21 @@ describe("patients routes", () => {
 
     it("returns 404 for an unknown patient", async () => {
       const response = await supertest(app)
-        .patch("/patients/999")
+        .patch("/api/patients/999")
         .send({ first_name: "Jeanne" });
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
 
     it("returns 400 for an invalid field", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app)
-        .patch(`/patients/${created.body.id}`)
+        .patch(`/api/patients/${created.body.id}`)
         .send({ sex: "X" });
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ error: "SEX_INVALID" });
@@ -164,21 +164,21 @@ describe("patients routes", () => {
 
     it("returns 404 (not 400) for an unknown patient with an invalid body", async () => {
       const response = await supertest(app)
-        .patch("/patients/999")
+        .patch("/api/patients/999")
         .send({ sex: "X" });
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
 
     it("updates exam_date for an advance booking", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app)
-        .patch(`/patients/${created.body.id}`)
+        .patch(`/api/patients/${created.body.id}`)
         .send({ exam_date: "2026-12-01" });
       expect(response.status).toBe(200);
       expect(response.body.exam_date).toBe("2026-12-01");
@@ -187,14 +187,14 @@ describe("patients routes", () => {
 
   describe("POST /patients/:id/risk-factors", () => {
     it("creates a dated risk-factors entry", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app)
-        .post(`/patients/${created.body.id}/risk-factors`)
+        .post(`/api/patients/${created.body.id}/risk-factors`)
         .send({ diabetes: true, hypertension: false });
       expect(response.status).toBe(201);
       expect(response.body.diabetes).toBe(1);
@@ -203,30 +203,30 @@ describe("patients routes", () => {
     });
 
     it("is reflected as the latest entry on GET /patients/:id", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       await supertest(app)
-        .post(`/patients/${created.body.id}/risk-factors`)
+        .post(`/api/patients/${created.body.id}/risk-factors`)
         .send({ diabetes: true });
       const response = await supertest(app).get(
-        `/patients/${created.body.id}`,
+        `/api/patients/${created.body.id}`,
       );
       expect(response.body.riskFactors.diabetes).toBe(1);
     });
 
     it("accepts smoking as a risk-factors field", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app)
-        .post(`/patients/${created.body.id}/risk-factors`)
+        .post(`/api/patients/${created.body.id}/risk-factors`)
         .send({ smoking: true });
       expect(response.status).toBe(201);
       expect(response.body.smoking).toBe(1);
@@ -234,21 +234,21 @@ describe("patients routes", () => {
 
     it("returns 404 for an unknown patient", async () => {
       const response = await supertest(app)
-        .post("/patients/999/risk-factors")
+        .post("/api/patients/999/risk-factors")
         .send({ diabetes: true });
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
 
     it("returns 400 for a non-boolean field value", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app)
-        .post(`/patients/${created.body.id}/risk-factors`)
+        .post(`/api/patients/${created.body.id}/risk-factors`)
         .send({ diabetes: "yes" });
       expect(response.status).toBe(400);
       expect(response.body).toEqual({
@@ -258,7 +258,7 @@ describe("patients routes", () => {
 
     it("returns 404 (not 400) for an unknown patient with an invalid body", async () => {
       const response = await supertest(app)
-        .post("/patients/999/risk-factors")
+        .post("/api/patients/999/risk-factors")
         .send({ diabetes: "yes" });
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
@@ -267,31 +267,31 @@ describe("patients routes", () => {
 
   describe("DELETE /patients/:id", () => {
     it("deletes a patient and makes it unavailable afterwards", async () => {
-      const created = await supertest(app).post("/patients").send({
+      const created = await supertest(app).post("/api/patients").send({
         first_name: "Jean",
         last_name: "Dupont",
         dob: "1958-03-12",
         sex: "M",
       });
       const response = await supertest(app).delete(
-        `/patients/${created.body.id}`,
+        `/api/patients/${created.body.id}`,
       );
       expect(response.status).toBe(204);
 
       const getResponse = await supertest(app).get(
-        `/patients/${created.body.id}`,
+        `/api/patients/${created.body.id}`,
       );
       expect(getResponse.status).toBe(404);
     });
 
     it("returns 404 for an unknown patient", async () => {
-      const response = await supertest(app).delete("/patients/999");
+      const response = await supertest(app).delete("/api/patients/999");
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
 
     it("returns 404 for a non-numeric id", async () => {
-      const response = await supertest(app).delete("/patients/abc");
+      const response = await supertest(app).delete("/api/patients/abc");
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });

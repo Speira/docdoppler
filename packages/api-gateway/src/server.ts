@@ -1,7 +1,7 @@
-import { accessSync, constants, mkdirSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
-import { createApp } from "./app.js";
+import { createApp, FRONTEND_BUILD_COMMAND, SPA_SHELL_FILE } from "./app.js";
 import { ConfigError, loadConfig, type ServerConfig } from "./config.js";
 import { getDb } from "./db/index.js";
 
@@ -43,12 +43,30 @@ try {
   fail(`Cannot open the database "${config.dbPath}": ${describeError(error)}`);
 }
 
-const server = createApp(db).listen(config.port, config.host);
+// A missing frontend build does not stop the API: the page fallback explains
+// how to build it. A STATIC_DIR that points at a file is a configuration error.
+if (existsSync(config.staticDir) && !statSync(config.staticDir).isDirectory()) {
+  fail(`STATIC_DIR "${config.staticDir}" is not a directory.`);
+}
+const frontendBuilt = existsSync(path.join(config.staticDir, SPA_SHELL_FILE));
+
+const server = createApp(db, { staticDir: config.staticDir }).listen(
+  config.port,
+  config.host,
+);
 
 server.on("listening", () => {
   const host = config.host.includes(":") ? `[${config.host}]` : config.host;
   console.log(`[api-gateway] Listening on http://${host}:${config.port}`);
   console.log(`[api-gateway] Database: ${config.dbPath}`);
+  if (frontendBuilt) {
+    console.log(`[api-gateway] Frontend: ${config.staticDir}`);
+  } else {
+    console.warn(
+      `[api-gateway] Frontend build not found in ${config.staticDir} — only the API ` +
+        `(/api) is usable. Run \`${FRONTEND_BUILD_COMMAND}\` from the repository root.`,
+    );
+  }
 });
 
 server.on("error", (error: NodeJS.ErrnoException) => {
