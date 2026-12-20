@@ -24,12 +24,22 @@ class StoreTargetError(ValueError):
 
 
 def _path_component(dataset, keyword: str) -> str:
-    value = getattr(dataset, keyword, None)
+    # get_item, not attribute access: on a dataset fresh off the wire the
+    # latter makes pydicom convert and validate the element, and its warning
+    # for a malformed UID quotes the value into the log.
+    element = dataset.get_item(keyword)
+    value = getattr(element, "value", None)
     if value is None:
         raise StoreTargetError(f"{keyword} is missing")
+    if isinstance(value, bytes):
+        value = value.decode("ascii", errors="replace").rstrip("\x00 ")
     value = str(value)
     if len(value) > _UID_MAX_LENGTH or not _UID_PATTERN.match(value):
-        raise StoreTargetError(f"{keyword} is not a well-formed UID: {value!r}")
+        # The value is deliberately not echoed: this message is logged, and a
+        # malformed field is by definition content we know nothing about.
+        raise StoreTargetError(
+            f"{keyword} is not a well-formed UID ({len(value)} characters)"
+        )
     return value
 
 
@@ -64,7 +74,7 @@ def handle_store(event) -> int:
         return 0xA700  # Out of resources
     logger.info(
         "Stored SOP instance %s (SOP class %s) to %s",
-        dataset.SOPInstanceUID,
+        path.stem,
         sop_class,
         path,
     )

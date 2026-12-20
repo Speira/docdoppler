@@ -126,6 +126,16 @@ Also found that day, unrelated to the failure but worth fixing:
       BRIDGE_LOG_LEVEL=DEBUG BRIDGE_ALLOWED_CALLING_AETS=mindray \
         .venv/bin/python -m dicom_bridge.run_store
       ```
+      `DEBUG` prints names and birth dates of the day's worklist patients to
+      the terminal — use it with a test patient only, and go back to `INFO`
+      before real patients.
+- [ ] **Source-IP allowlist (added 2026-12-07, never tried against the ME8)** —
+      once the SR arrives without it, restart both SCPs with
+      `BRIDGE_ALLOWED_CALLING_IPS=<ME8 IP>` and re-run C-ECHO, a worklist
+      query and an SR send. Note whether the ME8's IP is static or
+      DHCP-reserved (if it changes, every association is rejected; the log
+      line names the address it came from) and what the ME8 console shows for
+      a rejected association.
 - [ ] **A worklist entry exists for whoever is being scanned** — create a test
       patient in DocDoppler and start the exam *from the worklist*, not as a
       walk-in. The SR carries back our `StudyInstanceUID` / `PatientID` /
@@ -216,7 +226,8 @@ carotid section.
       was expected.
 - [ ] To share a sample outside the clinic, anonymise it first — **scrub by VR,
       not by tag name**, and verify the clinical content is byte-identical
-      afterwards. See
+      afterwards, with `tools/scrub-sr/` (`scrub` then `verify`, on the clinic
+      machine). See
       [Sharing a sample SR outside the clinic](README.md#sharing-a-sample-sr-outside-the-clinic);
       the first two versions of that script both passed their own checks while
       still leaking identity.

@@ -1,7 +1,27 @@
+import datetime
+
 from pydicom.dataset import Dataset
 from pydicom.uid import generate_uid
 
 from . import config
+from .logging_setup import logger
+
+
+def _birth_date(patient: dict) -> str:
+    """The DICOM DA form of the patient's date of birth, or "" if unusable.
+
+    Checked here rather than left to pydicom: handed a malformed DA, pydicom
+    logs a warning that quotes the value, which would put a (mangled) birth
+    date in the bridge log.
+    """
+    try:
+        return datetime.date.fromisoformat(patient["dob"]).strftime("%Y%m%d")
+    except (TypeError, ValueError):
+        logger.warning(
+            "PatientID %s has a malformed date of birth; sending it empty",
+            patient["id"],
+        )
+        return ""
 
 
 def patient_to_worklist_item(patient: dict) -> Dataset:
@@ -9,7 +29,7 @@ def patient_to_worklist_item(patient: dict) -> Dataset:
     dataset.SpecificCharacterSet = "ISO_IR 100"
     dataset.PatientName = f"{patient['last_name']}^{patient['first_name']}"
     dataset.PatientID = str(patient["id"])
-    dataset.PatientBirthDate = patient["dob"].replace("-", "")
+    dataset.PatientBirthDate = _birth_date(patient)
     dataset.PatientSex = patient["sex"]
     # Risk factors, preformatted by api-gateway from shared-labels (same line
     # as the report PDF's "Bilan vasculaire"). null means none is set: leave

@@ -143,26 +143,73 @@ Environment variables (all optional, shown with their defaults set in ./dicom_br
 - `BRIDGE_AE_TITLE` — AE title this SCP presents to callers (default `DOCDOPPLER`)
 - `BRIDGE_PORT` — port to listen on (default `11112`)
 - `BRIDGE_WORKLIST_URL` — the api-gateway worklist endpoint (default `http://localhost:3000/worklist`)
-- `BRIDGE_BIND_HOST` — interface to listen on (default `0.0.0.0`, i.e. all interfaces). Set this to the clinic machine's specific LAN IP once known, so the SCP isn't also reachable over other interfaces (e.g. a laptop's Wi-Fi or VPN).
+- `BRIDGE_BIND_HOST` — interface both SCPs listen on (default `0.0.0.0`, i.e. all interfaces). Set this to the clinic machine's specific LAN IP once known, so the SCP isn't also reachable over other interfaces (e.g. a laptop's Wi-Fi or VPN).
+- `BRIDGE_STORE_BIND_HOST` — listen address of the **storage** SCP only (default: whatever `BRIDGE_BIND_HOST` is). Only needed if the two SCPs must listen on different interfaces.
 - `BRIDGE_REQUIRE_CALLED_AET` — set to `1` to reject associations that don't address this SCP by `BRIDGE_AE_TITLE`. Default off (any called AE title accepted).
 - `BRIDGE_ALLOWED_CALLING_AETS` — comma-separated allowlist of AE titles permitted to associate (e.g. `mindray`). Default empty (any calling AE title accepted).
+- `BRIDGE_ALLOWED_CALLING_IPS` — comma-separated allowlist of source addresses permitted to associate, as single IPs and/or CIDR ranges (e.g. `192.168.1.50` or `192.168.1.50,192.168.1.0/28`). Default empty (any address accepted). Checked in addition to the AE-title allowlist: a caller must pass both. A malformed entry stops the SCP at startup with a `ValueError` rather than being ignored. Added 2026-12-07, **not yet exercised against the real ME8** — see the note below.
 - `BRIDGE_STATION_AET` — value returned as `ScheduledStationAETitle` in worklist items, so the Mindray recognizes steps scheduled for it. Defaults to `mindray` (confirmed on-site AE title, see `docs/dicom-worklist-bridge.md`).
 - `BRIDGE_STORE_AE_TITLE` — AE title of the **storage** SCP (default `DOCDOPPLER-STORE`)
 - `BRIDGE_STORE_PORT` — port the storage SCP listens on (default `11113`)
 - `BRIDGE_STORE_DIR` — where received SRs are written (default `packages/dicom-bridge/data/received_sr`, resolved from the package directory rather than the process's cwd)
-- `BRIDGE_LOG_LEVEL` — log verbosity for both SCPs (default `INFO`). Set `DEBUG` to get pynetdicom's full association negotiation — every presentation context the modality offered and whether it was accepted. That is the setting to use on-site when a transfer appears to do nothing.
+- `BRIDGE_LOG_LEVEL` — log verbosity for both SCPs (default `INFO`). Set `DEBUG` to get pynetdicom's full association negotiation — every presentation context the modality offered and whether it was accepted. That is the setting to use on-site when a transfer appears to do nothing. **`DEBUG` output contains patient identity** — see [Logs and patient identity](#logs-and-patient-identity).
 
-`BRIDGE_BIND_HOST`, `BRIDGE_REQUIRE_CALLED_AET` and
-`BRIDGE_ALLOWED_CALLING_AETS` are shared by both SCPs — same peer, same
-policy — and both SCPs print the same startup warning while the allowlist is
-unset.
+`BRIDGE_BIND_HOST`, `BRIDGE_REQUIRE_CALLED_AET`,
+`BRIDGE_ALLOWED_CALLING_AETS` and `BRIDGE_ALLOWED_CALLING_IPS` are shared by
+both SCPs — same peer, same policy — and both SCPs print the same startup
+warning while the AE-title allowlist is unset.
+
+**Source-address allowlist (`BRIDGE_ALLOWED_CALLING_IPS`).** An AE title is
+just a string the caller claims; the address it connects from is harder to
+fake on the clinic LAN, so set this to the ME8's IP alongside
+`BRIDGE_ALLOWED_CALLING_AETS=mindray`. Two things to know before turning it
+on:
+
+- The ME8's address must be stable (static, or a DHCP reservation). If it
+  changes, every association is rejected until the variable is updated — the
+  log line names the address it came from, see
+  [Troubleshooting](#troubleshooting-i-sent-an-exam-and-nothing-happened).
+- A disallowed address gets a proper DICOM rejection (A-ASSOCIATE-RJ,
+  "no reason given"), not a dropped connection, so the calling AE title is
+  known for the log line. pynetdicom has no built-in address filter; this is
+  done from its `EVT_REQUESTED` hook (`dicom_bridge/access.py`). The TCP
+  connection is therefore still accepted first — the allowlist is not a
+  substitute for the firewall or for `BRIDGE_BIND_HOST`.
+
+### Logs and patient identity
+
+At `INFO` and above the bridge logs **internal ids only** — PatientID,
+AccessionNumber, Study/SOP Instance UIDs, AE titles, addresses, file paths
+made of UIDs. Never a patient name or a birth date. What that takes:
+
+- pynetdicom, left at its defaults, prints every incoming C-FIND *request*
+  identifier at `INFO` — and the ME8's query holds a patient name as soon as
+  the operator searches the worklist by name. `logging_setup.py` switches
+  that off (`_config.LOG_REQUEST_IDENTIFIERS` / `LOG_RESPONSE_IDENTIFIERS`).
+- pydicom quotes a malformed value in its "Invalid value for VR …" warning.
+  So the worklist mapping validates the date of birth itself (a malformed one
+  is sent empty, with a warning naming the PatientID), and the storage SCP
+  reads the two UIDs it needs without triggering that validation.
+
+`tests/test_log_hygiene.py` runs a C-FIND and a C-STORE with a fake identity
+and fails if any of it reaches the log at `INFO`.
+
+**`BRIDGE_LOG_LEVEL=DEBUG` is the exception, on purpose.** It turns the
+identifier dumps back on — you get the ME8's full query and every worklist
+item returned, i.e. **names, birth dates and sex of the day's patients** —
+because that is what is needed when diagnosing a query on site, and
+pynetdicom's other DEBUG output is not audited either. Treat a DEBUG log as
+patient data: use it on site for the time of the diagnosis, do not redirect
+it to a file that is kept, and do not paste or share it without scrubbing.
+Go back to the default level afterwards.
 
 `BRIDGE_BIND_HOST` and `BRIDGE_ALLOWED_CALLING_AETS` default to permissive,
 which matters for both services: the worklist SCP hands out patient identity
 data (name, DOB, sex) over C-FIND, and the storage SCP writes whatever it is
 sent to disk. Set both explicitly before any real use (`BRIDGE_ALLOWED_CALLING_AETS=mindray`,
 `BRIDGE_BIND_HOST=<bridge machine's LAN IP>`, both confirmed on-site, see
-below). While `BRIDGE_ALLOWED_CALLING_AETS` is unset, `main()` prints a
+below), plus `BRIDGE_ALLOWED_CALLING_IPS=<ME8's IP>` once that has been tried
+on site. While `BRIDGE_ALLOWED_CALLING_AETS` is unset, `main()` prints a
 startup warning to make this state visible rather than silently discoverable
 only by reading code.
 
@@ -212,7 +259,7 @@ what it prints; the four cases are distinguishable:
 | What you see | What it means |
 |---|---|
 | *Nothing at all after the `listening on …` line* | The modality never reached this machine. Check the IP/port registered on the Mindray, that `BRIDGE_BIND_HOST` is the LAN IP (not `127.0.0.1`), and the firewall (`firewall-cmd --zone=public --list-ports` must include `11112/tcp` for the worklist and `11113/tcp` for storage — it resets on reboot unless made permanent, see [Before running either SCP](#before-running-either-scp-open-the-firewall-ports)). |
-| `TCP connection opened from …` then `Association REJECTED` | The peer's calling AE title isn't in `BRIDGE_ALLOWED_CALLING_AETS`. The log line names the AE title it presented — add it. |
+| `TCP connection opened from …` then `Association REJECTED from AE '…' at <ip> — <reason>` | One line per rejected caller, naming the AE title it presented, its address and why. `calling AE title not in BRIDGE_ALLOWED_CALLING_AETS`: add the title. `address not in BRIDGE_ALLOWED_CALLING_IPS`: the ME8's IP changed or was never listed — add the address shown. `called AE title is not ours`: fix the "Titre AE" of the service entry on the Mindray (only with `BRIDGE_REQUIRE_CALLED_AET=1`). |
 | `… no presentation contexts accepted — it offered <uid>` | The association succeeded but the modality is sending a SOP class this SCP doesn't support. `1.2.840.10008.5.1.4.1.1.6.1` is Ultrasound Image Storage, i.e. it is pushing **images, not a Structured Report** — either export the SR specifically on the console, or widen the supported contexts in `run_store.py`. |
 | `Stored SOP instance … to …` | It worked; the path in the line is the file. |
 
@@ -350,9 +397,11 @@ a sweep that fails on *any* date, time or person name that is not a
 placeholder, whatever tag it sits in. The first two versions both passed their
 own checks while still leaking.
 
-The script is disposable (it lives in the session scratchpad, not the repo,
-being one-off tooling over gitignored data). If you write another, carry over
-the generic sweep and the content-unchanged comparison.
+The anonymiser now lives in the repo at `tools/scrub-sr/` (since 2026-12-07,
+replacing the disposable scratchpad scripts): `scrub` and `verify` subcommands,
+with the generic sweep and the content-unchanged comparison built in. It has
+only ever run on synthetic datasets — its first run on a real SR must happen on
+the clinic machine, and its README lists what the checks do not prove.
 
 ### Domain rules for the parser (confirmed 2026-09-17)
 
