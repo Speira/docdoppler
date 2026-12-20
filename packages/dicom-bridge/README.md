@@ -126,6 +126,9 @@ Verification, and writes each received instance to
 `data/received_sr/<StudyInstanceUID>/<SOPInstanceUID>.dcm` — grouped by exam,
 so a study with several SRs keeps all of them while a re-sent instance
 overwrites itself. `data/` is gitignored: received SRs contain patient data.
+Files are created `0600` and the store/study directories `0700`, and can be
+deleted after a retention period — see
+[Received SRs: permissions and retention](#received-srs-permissions-and-retention).
 
 **It does not parse the SR.** Reading measurement values out of a received
 report is a separate, later task, gated on having a real ME8 export to
@@ -152,6 +155,7 @@ Environment variables (all optional, shown with their defaults set in ./dicom_br
 - `BRIDGE_STORE_AE_TITLE` — AE title of the **storage** SCP (default `DOCDOPPLER-STORE`)
 - `BRIDGE_STORE_PORT` — port the storage SCP listens on (default `11113`)
 - `BRIDGE_STORE_DIR` — where received SRs are written (default `packages/dicom-bridge/data/received_sr`, resolved from the package directory rather than the process's cwd)
+- `BRIDGE_SR_RETENTION_DAYS` — retention of received SR files, in days, read only by `python -m dicom_bridge.purge_sr` (not by `config.py`, so a typo cannot stop the SCPs). **Unset or empty (the default) = the purge is disabled.** Must be a positive whole number otherwise. Read the warning in [Received SRs: permissions and retention](#received-srs-permissions-and-retention) before setting it.
 - `BRIDGE_LOG_LEVEL` — log verbosity for both SCPs (default `INFO`). Set `DEBUG` to get pynetdicom's full association negotiation — every presentation context the modality offered and whether it was accepted. That is the setting to use on-site when a transfer appears to do nothing. **`DEBUG` output contains patient identity** — see [Logs and patient identity](#logs-and-patient-identity).
 
 `BRIDGE_BIND_HOST`, `BRIDGE_REQUIRE_CALLED_AET`,
@@ -175,6 +179,86 @@ on:
   done from its `EVT_REQUESTED` hook (`dicom_bridge/access.py`). The TCP
   connection is therefore still accepted first — the allowlist is not a
   substitute for the firewall or for `BRIDGE_BIND_HOST`.
+
+### Received SRs: permissions and retention
+
+A received SR holds the patient's identity in clear and, until the parser
+exists, nothing consumes it. Decision (roadmap B8, 2026-12-21): keep the raw
+files, but private to the bridge's account and purged after a retention
+period. The medical record is the report (the PDF and its `reports` row), not
+the raw SR — the SR is working data.
+
+**Permissions.** The storage SCP creates each file `0600` and the store root
+and study directories `0700`, whatever the process umask. The modes are set
+at creation (the file is written to a private temporary `.<name>.….part`
+file, then renamed over the target), so there is no moment where the file is
+readable by another account, and a re-sent instance ends up `0600` even if
+the copy it replaces was not. Directories and files that **already exist**
+keep their mode: at startup the storage SCP logs one warning with the number
+of group/world-accessible directories and files under the store, and changes
+nothing. Tighten them explicitly, once:
+
+```bash
+.venv/bin/python -m dicom_bridge.purge_sr --fix-permissions --dry-run   # counts only
+.venv/bin/python -m dicom_bridge.purge_sr --fix-permissions
+```
+
+It sets directories to `0700` and regular files to `0600` under
+`BRIDGE_STORE_DIR` (the root included), touches only entries that have a
+group/world bit, and never follows a symbolic link. Run it as the account
+that owns the files.
+
+**Purge.**
+
+```bash
+BRIDGE_SR_RETENTION_DAYS=90 .venv/bin/python -m dicom_bridge.purge_sr --dry-run
+BRIDGE_SR_RETENTION_DAYS=90 .venv/bin/python -m dicom_bridge.purge_sr
+```
+
+Deletes received SR files older than `BRIDGE_SR_RETENTION_DAYS`, then removes
+the study directories it emptied. `--dry-run` lists what would go (study and
+SOP instance UIDs, age in days) and deletes nothing.
+
+> [!WARNING]
+> **Enabling the purge deletes the existing sample SRs.** The four real ME8
+> exports under `data/received_sr/` (2026-09-11 to 2026-11-28) are the only
+> evidence the parser work has, and all but the most recent are already older
+> than 90 days. The first run with a retention set removes every one that is
+> past the period. **Before setting `BRIDGE_SR_RETENTION_DAYS`, copy the
+> samples the parser still needs to another directory on the clinic machine**
+> (outside `BRIDGE_STORE_DIR`, mode `0700`, never off the machine un-scrubbed
+> — see [Sharing a sample SR outside the clinic](#sharing-a-sample-sr-outside-the-clinic)),
+> and check with `--dry-run` first.
+>
+> This is why the purge is **disabled while the variable is unset**: the
+> command then logs that nothing was done and exits `0`. Do not give it a
+> default period.
+
+- **Suggested value: `90` days. This is a working assumption, to be confirmed
+  by the doctor** — not a legal or clinical retention rule.
+- **Age is the file's modification time**, i.e. when the SCP received it —
+  not the exam date inside the SR (the purge never opens a file). A re-sent
+  instance is rewritten and so counts from the re-send. Copying or restoring
+  files without preserving timestamps (`cp` without `-p`) resets their age.
+- Scope: regular files named `<UID>.dcm`, directly inside `<UID>` directories,
+  directly inside `BRIDGE_STORE_DIR`. Anything else — other file names,
+  nested directories, symbolic links — is left alone and counted as "ignored"
+  in the summary; a study directory that still holds such an entry is not
+  removed. Leftover `.….part` files from a crash mid-write are in that
+  category: delete them by hand.
+- It refuses to run (exit `2`, nothing deleted) if the store root is `/`, a
+  top-level directory, the home directory or one of its parents, not a
+  directory, or **does not look like a store**: every entry directly inside
+  the root must be a directory named by a UID. A stray file or folder at the
+  top level therefore blocks the purge until it is moved out — deliberate:
+  that is what a mis-set `BRIDGE_STORE_DIR` looks like. `--fix-permissions`
+  applies the same checks.
+- Logs one line per deleted file (UIDs only) and a summary line. Exit codes:
+  `0` done, disabled, or store not created yet; `1` at least one deletion (or
+  chmod) failed; `2` refused or invalid `BRIDGE_SR_RETENTION_DAYS`.
+- Meant to be run daily by a timer (systemd unit under `deploy/`), as the
+  same account as the storage SCP and with the same `BRIDGE_STORE_DIR`. Safe
+  while the SCP is running.
 
 ### Logs and patient identity
 

@@ -11,6 +11,7 @@ from .logging_setup import (
     logger,
 )
 from .scp import handle_echo
+from .store_perms import startup_warning as store_permission_warning
 from .store_scp import handle_store
 
 
@@ -66,6 +67,9 @@ def main() -> None:
         ", ".join(str(n) for n in config.ALLOWED_CALLING_IPS) or "any",
     )
     warning = security_warning()
+    if warning:
+        logger.warning(warning)
+    warning = store_permission_warning(config.STORE_DIR)
     if warning:
         logger.warning(warning)
     ae.start_server(
