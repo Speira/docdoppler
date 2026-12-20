@@ -1,0 +1,106 @@
+# EXAMPLE unit — not installed by anything. Install procedure: README.md in
+# this directory. DICOM Modality Worklist SCP for the Mindray ME8 (port 11112).
+#
+# Status:   systemctl status docdoppler-worklist.service
+# Logs:     journalctl -u docdoppler-worklist.service -n 50
+#
+# The scanner reaches this service ONLY if the firewall lets 11112/tcp in,
+# permanently — README.md, "Firewall". A closed port looks like a healthy
+# service that logs nothing after "listening on ...".
+
+[Unit]
+Description=DocDoppler DICOM worklist bridge (C-FIND SCP, port 11112)
+Documentation=file:/opt/docdoppler/deploy/systemd/README.md file:/opt/docdoppler/packages/dicom-bridge/README.md
+# BRIDGE_BIND_HOST is the clinic LAN address; binding fails with
+# "OSError: [Errno 99] Cannot assign requested address" until the machine
+# holds it. Wait for the network to be really online (see README.md,
+# "Network": a wait-online service must be enabled for this to mean anything).
+Wants=network-online.target
+After=network-online.target
+# Every worklist query is answered by asking the API over HTTP. Wants (not
+# Requires): start the API with the bridge, but an API restart must not take
+# the bridge down — it retries on the scanner's next query.
+Wants=docdoppler-api.service
+After=docdoppler-api.service
+# Never give up restarting: at boot the address can arrive late (Wi-Fi).
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=docdoppler
+Group=docdoppler
+WorkingDirectory=/opt/docdoppler/packages/dicom-bridge
+EnvironmentFile=/etc/docdoppler/bridge.env
+# Print each log line immediately instead of buffering it.
+Environment=PYTHONUNBUFFERED=1
+# The code tree is read-only: do not try to write __pycache__.
+Environment=PYTHONDONTWRITEBYTECODE=1
+# BRIDGE_LOG_LEVEL is pinned HERE, on the command line, because DEBUG prints
+# patient names and birth dates and the journal is kept. A value in
+# bridge.env cannot override it (EnvironmentFile= would win over a plain
+# Environment= line, which is why env(1) is used). For an on-site DEBUG
+# session: stop the unit and run the bridge by hand in a terminal — README.md.
+ExecStart=/usr/bin/env BRIDGE_LOG_LEVEL=INFO /opt/docdoppler/packages/dicom-bridge/.venv/bin/python -m dicom_bridge.run
+
+Restart=on-failure
+# 5 s growing to 60 s over 5 attempts (systemd >= 254; older: fixed 5 s).
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=60
+TimeoutStopSec=15
+
+# Journal only. At INFO the bridge logs internal ids (PatientID, accession
+# number, UIDs, AE titles, addresses), never a name or a birth date.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=docdoppler-worklist
+
+# ---- Sandboxing -------------------------------------------------------------
+UMask=0077
+NoNewPrivileges=true
+# Whole file system read-only, except ReadWritePaths (if any) below.
+ProtectSystem=strict
+# /home, /root, /run/user hidden: the code must NOT be installed under /home.
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+DevicePolicy=closed
+# No capability at all: ports 11112/11113 are > 1024.
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+# Only the process's own /proc entries; Python needs nothing else there.
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+# CPython has no JIT: memory that is both writable and executable is refused.
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+# This bridge writes nothing and reads no stored patient file: it only relays
+# what the API answers. Hide both data directories from it.
+InaccessiblePaths=-/var/lib/docdoppler/db
+InaccessiblePaths=-/var/lib/docdoppler/received_sr
+# IPv4/IPv6 for DICOM and for the HTTP call to the API, UNIX for name-service
+# lookups, NETLINK because glibc's resolver enumerates local addresses.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# Packet filter, both directions: this machine (the API) and private LAN
+# ranges (the scanner) only — never the Internet. Narrow it to the scanner's
+# address with a drop-in (README.md, "Tightening").
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target

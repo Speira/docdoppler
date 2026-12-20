@@ -1,0 +1,88 @@
+# EXAMPLE unit — not installed by anything. Install procedure: README.md in
+# this directory. DICOM Storage SCP: receives the Structured Reports the
+# Mindray ME8 exports (port 11113) and writes them, unparsed, to
+# BRIDGE_STORE_DIR. Those files hold patient identities in clear.
+#
+# Status:   systemctl status docdoppler-store.service
+# Logs:     journalctl -u docdoppler-store.service -n 50
+#
+# The scanner reaches this service ONLY if the firewall lets 11113/tcp in,
+# permanently — README.md, "Firewall".
+
+[Unit]
+Description=DocDoppler DICOM storage bridge (C-STORE SCP for SR, port 11113)
+Documentation=file:/opt/docdoppler/deploy/systemd/README.md file:/opt/docdoppler/packages/dicom-bridge/README.md
+# Same reason as the worklist bridge: the bind address must exist first.
+# No dependency on the API: this service only writes files.
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=docdoppler
+Group=docdoppler
+WorkingDirectory=/opt/docdoppler/packages/dicom-bridge
+EnvironmentFile=/etc/docdoppler/bridge.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# INFO pinned on the command line — see docdoppler-worklist.service.
+ExecStart=/usr/bin/env BRIDGE_LOG_LEVEL=INFO /opt/docdoppler/packages/dicom-bridge/.venv/bin/python -m dicom_bridge.run_store
+
+Restart=on-failure
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=60
+TimeoutStopSec=15
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=docdoppler-store
+
+# ---- Sandboxing -------------------------------------------------------------
+UMask=0077
+NoNewPrivileges=true
+# Whole file system read-only, except ReadWritePaths (if any) below.
+ProtectSystem=strict
+# /home, /root, /run/user hidden: the code must NOT be installed under /home.
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+DevicePolicy=closed
+# No capability at all: ports 11112/11113 are > 1024.
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+# Only the process's own /proc entries; Python needs nothing else there.
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+# CPython has no JIT: memory that is both writable and executable is refused.
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+# The only writable place; must be the same directory as BRIDGE_STORE_DIR in
+# bridge.env and must exist before start (otherwise status=226/NAMESPACE).
+# With UMask=0077 received files are 0600 and study directories 0700.
+ReadWritePaths=/var/lib/docdoppler/received_sr
+# The SQLite database is none of this service's business.
+InaccessiblePaths=-/var/lib/docdoppler/db
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# Packet filter: private LAN ranges only (the scanner), never the Internet.
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[Install]
+WantedBy=multi-user.target

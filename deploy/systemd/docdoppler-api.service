@@ -1,0 +1,125 @@
+# EXAMPLE unit — not installed by anything. Install procedure: README.md in
+# this directory. Paths assumed: code in /opt/docdoppler (read-only for the
+# service), data in /var/lib/docdoppler, settings in /etc/docdoppler.
+#
+# Status:   systemctl status docdoppler-api.service
+# Logs:     journalctl -u docdoppler-api.service -n 50
+# Restart:  sudo systemctl restart docdoppler-api.service
+
+[Unit]
+Description=DocDoppler API + frontend (Node/Express, SQLite)
+Documentation=file:/opt/docdoppler/deploy/systemd/README.md
+# HOST is normally the clinic LAN address, and Node refuses to listen on an
+# address the machine does not hold yet: wait until the network is really
+# configured, not merely "started". network-online.target only means something
+# if a wait-online service is enabled — see README.md, "Network".
+Wants=network-online.target
+After=network-online.target
+# Never give up restarting (default: stop after 5 failures in 10 s). At boot
+# the Wi-Fi can take longer than that to obtain its address.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=docdoppler
+Group=docdoppler
+WorkingDirectory=/opt/docdoppler
+# HOST, PORT, DATA_DIR — see api.env.example.
+EnvironmentFile=/etc/docdoppler/api.env
+# pnpm, tsx and node occasionally want a cache/state directory under $HOME.
+# The code tree and the real home are read-only here, so point them at a
+# disposable directory that systemd creates (/var/cache/docdoppler-api, 0700).
+CacheDirectory=docdoppler-api
+CacheDirectoryMode=0700
+Environment=HOME=%C/docdoppler-api
+Environment=XDG_CACHE_HOME=%C/docdoppler-api
+Environment=NODE_ENV=production
+# Nothing may be fetched at run time (the packet filter below blocks it
+# anyway; this makes corepack, if it is the pnpm launcher, fail fast).
+Environment=COREPACK_ENABLE_NETWORK=0
+# Adapt if `command -v pnpm` (as root, not through a per-user version manager
+# such as mise/nvm) answers something else. node must be on the PATH below.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/pnpm start
+
+# pnpm -> sh -> tsx -> node: SIGTERM goes to the whole control group, node
+# closes the HTTP server and then the SQLite file. The wrappers may report
+# "killed by SIGTERM" as exit code 143; that is a clean stop, not a failure.
+KillMode=control-group
+KillSignal=SIGTERM
+SuccessExitStatus=143
+TimeoutStopSec=20
+
+# Restart on crash or non-zero exit, never after a clean stop. Delay grows
+# from 5 s to 60 s over 5 attempts (RestartSteps/RestartMaxDelaySec need
+# systemd >= 254; older versions warn, ignore them and retry every 5 s).
+Restart=on-failure
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=60
+
+# stdout/stderr go to the journal (the default, stated on purpose: no log file
+# to rotate, protect or forget). Retention and who can read it: README.md.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=docdoppler-api
+
+# ---- Sandboxing -------------------------------------------------------------
+# Files the service creates (database, WAL) are owner-only.
+UMask=0077
+NoNewPrivileges=true
+# Whole file system read-only, except the paths listed below.
+ProtectSystem=strict
+# The ONLY writable place besides the private /tmp and the cache directory.
+# Must exist before start, otherwise: status=226/NAMESPACE.
+ReadWritePaths=/var/lib/docdoppler/db
+# Received SR files belong to the storage bridge; the API has no business
+# there ("-" = no error if the directory does not exist).
+InaccessiblePaths=-/var/lib/docdoppler/received_sr
+# /home, /root and /run/user are hidden. Consequence: the code must NOT be
+# installed under /home.
+ProtectHome=true
+# Private /tmp and /var/tmp (tsx keeps its compile cache in /tmp).
+PrivateTmp=true
+PrivateDevices=true
+DevicePolicy=closed
+# No capability at all: the port is > 1024, nothing here needs root powers.
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+# Other users' processes are not visible in /proc.
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+# IPv4/IPv6 to serve HTTP, UNIX for name-service lookups, NETLINK because
+# node/glibc enumerate the machine's addresses through it.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+# The usual service system calls, minus the privileged ones. A blocked call
+# returns EPERM instead of killing the process, so node can fall back (it
+# probes io_uring, which this list does not include).
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+# Network packet filter for this unit, both directions: this machine and
+# private (RFC 1918) LAN ranges only. The process cannot talk to the Internet
+# even if the code or a dependency tried to — patient data stays here.
+# Narrow it to the clinic subnet with a drop-in (README.md, "Tightening").
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+# Deliberately NOT set (see README.md, "Sandboxing left off"):
+#   MemoryDenyWriteExecute — V8's JIT needs writable+executable memory.
+#   ProcSubset=pid         — node reads /proc/cpuinfo, /proc/meminfo.
+#   PrivateUsers           — no gain without capabilities; complicates file ownership checks.
+
+[Install]
+WantedBy=multi-user.target

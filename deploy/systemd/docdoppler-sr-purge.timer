@@ -1,0 +1,18 @@
+# EXAMPLE unit — not installed by anything. See docdoppler-sr-purge.service.
+#
+# Check when it last ran / will next run:  systemctl list-timers docdoppler-sr-purge.timer
+
+[Unit]
+Description=Daily DocDoppler purge of received DICOM SR files
+
+[Timer]
+# Once a day at lunchtime, after the backup (12:30) so the two do not compete
+# for the disk. Keep it inside the hours the laptop is normally on.
+OnCalendar=*-*-* 13:15:00
+# The laptop is off at night and on weekends: catch up after the next boot
+# instead of skipping the run.
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,74 @@
+# EXAMPLE unit — not installed by anything. Install procedure: README.md in
+# this directory. Deletes received SR files older than BRIDGE_SR_RETENTION_DAYS
+# (roadmap B8). While that variable is unset in /etc/docdoppler/bridge.env the
+# command does nothing, so the timer can be enabled before the period is decided.
+#
+# Run once by hand:  sudo systemctl start docdoppler-sr-purge.service
+# Read the result:   journalctl -u docdoppler-sr-purge.service -n 50
+# Any failure shows in:  systemctl --failed
+
+[Unit]
+Description=DocDoppler purge of received DICOM SR files past retention
+Documentation=file:/opt/docdoppler/deploy/systemd/README.md file:/opt/docdoppler/packages/dicom-bridge/README.md
+# Deliberately no Condition*=: a failed condition makes systemd skip the unit
+# and report success. A missing directory must show up as a failure instead.
+
+[Service]
+Type=oneshot
+User=docdoppler
+Group=docdoppler
+WorkingDirectory=/opt/docdoppler/packages/dicom-bridge
+# Same file as the storage bridge, so both always agree on BRIDGE_STORE_DIR.
+EnvironmentFile=/etc/docdoppler/bridge.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# INFO pinned on the command line — see docdoppler-worklist.service.
+ExecStart=/usr/bin/env BRIDGE_LOG_LEVEL=INFO /opt/docdoppler/packages/dicom-bridge/.venv/bin/python -m dicom_bridge.purge_sr
+# Low priority: never slow down the app during a consultation.
+Nice=10
+IOSchedulingClass=idle
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=docdoppler-sr-purge
+
+# ---- Sandboxing -------------------------------------------------------------
+UMask=0077
+NoNewPrivileges=true
+# Whole file system read-only, except ReadWritePaths (if any) below.
+ProtectSystem=strict
+# /home, /root, /run/user hidden: the code must NOT be installed under /home.
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+DevicePolicy=closed
+# No capability at all: ports 11112/11113 are > 1024.
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+# Only the process's own /proc entries; Python needs nothing else there.
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+# CPython has no JIT: memory that is both writable and executable is refused.
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/lib/docdoppler/received_sr
+InaccessiblePaths=-/var/lib/docdoppler/db
+# Deleting files needs no network at all: the unit gets an empty network
+# namespace (loopback only) and may not even create an IP socket.
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any

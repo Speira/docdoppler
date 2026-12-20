@@ -20,12 +20,15 @@ Covered:
 - **The SQLite database** (`DOCDOPPLER_DB_PATH`) — all patients, risk factors,
   reports, per-artery measurements and clinic settings. It is the file
   `api-gateway` opens: `DB_PATH`, else `DATA_DIR/docdoppler.sqlite3`, else
-  `packages/api-gateway/data/docdoppler.sqlite3`.
+  `packages/api-gateway/data/docdoppler.sqlite3`. On an install following
+  `deploy/systemd/README.md` it is `/var/lib/docdoppler/db/docdoppler.sqlite3`.
 - **Optionally, extra data directories** (`BACKUP_EXTRA_DIRS`). Today the only
   candidate is the DICOM Storage SCP's received SR files (`BRIDGE_STORE_DIR`,
   default `packages/dicom-bridge/data/received_sr/`), which contain patient
-  identities. Add it once the directory exists; drop it if roadmap B8 decides
-  to stop persisting raw SRs.
+  identities; `/var/lib/docdoppler/received_sr` on a systemd install. If you
+  include it, note that an SR removed by the purge (`BRIDGE_SR_RETENTION_DAYS`)
+  stays in every backup taken before it was purged: the effective retention is
+  the purge period plus the backup history (`BACKUP_RETENTION_COUNT`).
 
 Not covered, on purpose:
 
@@ -151,8 +154,9 @@ Each run writes `docdoppler-backup-<UTC date>T<UTC time>Z.tar.gz.gpg` plus a
 For the person at the clinic. You need: the backup disk, and the backup owner
 with the **private key** (on their USB key) and its passphrase.
 
-1. **Stop using DocDoppler** and stop the application (close it / stop its
-   service, as described in the installation notes). Nobody enters data during
+1. **Stop using DocDoppler** and stop the application
+   (`sudo systemctl stop docdoppler-api docdoppler-worklist docdoppler-store`,
+   see `deploy/systemd/README.md`). Nobody enters data during
    a restore.
 2. **Plug in the backup disk** and check that the backups are visible:
 
@@ -173,7 +177,7 @@ with the **private key** (on their USB key) and its passphrase.
    RESTORE_PRIVATE_KEY_FILE=/media/owner/KEY/backup-PRIVATE-key.asc \
      /opt/docdoppler/deploy/backup/restore.sh --force \
      /mnt/docdoppler-backup/docdoppler/docdoppler-backup-20261207T113000Z.tar.gz.gpg \
-     /opt/docdoppler/packages/api-gateway/data
+     /var/lib/docdoppler/db
    ```
 
    Type the passphrase when asked. Run it as the account that runs the app
