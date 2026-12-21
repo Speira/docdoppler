@@ -2,6 +2,7 @@ import { apiUrl } from "#/services/api-base"
 import { apiRequest } from "#/services/api-client"
 import { ApiError, commonApiErrorLabels } from "#/services/api-error"
 import type { CommonApiErrorCode } from "#/services/api-error"
+import type { RiskFactorKey } from "@speira-docdoppler/shared-labels"
 
 export interface TsaInput {
   imt_droit?: number | null
@@ -69,6 +70,34 @@ export interface CreateReportInput {
   conclusion?: string
 }
 
+/**
+ * The patient, risk-factor and clinic-settings values a draft's PDF would
+ * print right now — exactly what `inputs_digest` covers besides the report
+ * itself, normalised by the server the way the PDF treats them. Shown to the
+ * doctor in the validation dialog.
+ */
+export interface PdfContext {
+  patient: { last_name: string; first_name: string; dob: string; sex: string }
+  /** 1 = printed on the "Bilan vasculaire" line. */
+  risk_factors: Record<RiskFactorKey, 0 | 1>
+  settings: {
+    doctor_name: string
+    professional_membership: string
+    rpps_number: string
+    adeli_number: string
+    address: string
+    mindray_service_date: string
+    mindray_characteristics: string
+    print_reference_notes: 0 | 1
+  }
+}
+
+/** What `POST /reports/:id/validate` must be told the doctor approved. */
+export interface ReportApproval {
+  revision: number
+  inputs_digest: string
+}
+
 export interface ReportRecord {
   id: number
   patient_id: number
@@ -109,6 +138,15 @@ export interface ReportRecord {
   /** The aorta band label as printed; "" prints none. */
   aorte_band: string
   aorte_band_source: ValueSource
+  /**
+   * Drafts only (create, draft read, save): the digest of everything the PDF
+   * would be built from at that moment — report, patient identity, risk
+   * factors, settings. Sent back on validation; the server refuses with
+   * `REPORT_CHANGED` if any of it moved since.
+   */
+  inputs_digest?: string
+  /** Drafts only: the non-report values `inputs_digest` covers. */
+  pdf_context?: PdfContext
 }
 
 /**
@@ -152,6 +190,7 @@ export type ReportApiErrorCode =
   | "REPORT_ALREADY_VALIDATED"
   | "REPORT_NOT_VALIDATED"
   | "REPORT_REVISION_REQUIRED"
+  | "REPORT_INPUTS_DIGEST_REQUIRED"
   | "REPORT_CHANGED"
   | "UNKNOWN_ERROR"
   | CommonApiErrorCode
@@ -175,9 +214,11 @@ export const reportApiErrorLabels: Record<ReportApiErrorCode, string> = {
   REPORT_NOT_VALIDATED:
     "Ce compte rendu est encore un brouillon : le PDF sera disponible après validation par le médecin.",
   REPORT_REVISION_REQUIRED:
-    "La version du brouillon à valider n'a pas été transmise. Rechargez la page puis réessayez.",
+    "La version du brouillon n'a pas été transmise. Rechargez la page puis réessayez.",
+  REPORT_INPUTS_DIGEST_REQUIRED:
+    "L'état du compte rendu à valider n'a pas été transmis. Rechargez la page, relisez le compte rendu puis validez à nouveau.",
   REPORT_CHANGED:
-    "Le brouillon, la fiche du patient ou les paramètres ont été modifiés entre-temps. Rechargez la page, relisez le compte rendu puis validez à nouveau.",
+    "Le brouillon, la fiche du patient, ses antécédents ou les paramètres du cabinet ont été modifiés entre-temps (autre onglet ou autre poste). Rechargez la version enregistrée et relisez-la avant de continuer.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
   ...commonApiErrorLabels,
 }
@@ -218,22 +259,35 @@ export class ReportService {
     return draft
   }
 
-  /** Replaces the content of a draft. Doctor only. */
-  updateDraft(reportId: number, input: CreateReportInput): Promise<ReportRecord> {
+  /**
+   * Replaces the content of a draft, starting from the `revision` this client
+   * last received: if the draft was saved elsewhere since, the server answers
+   * 409 `REPORT_CHANGED` and stores nothing. Doctor only.
+   */
+  updateDraft(
+    reportId: number,
+    input: CreateReportInput,
+    revision: number,
+  ): Promise<ReportRecord> {
     return request<ReportRecord>(`/reports/${reportId}`, {
       method: "PUT",
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, revision }),
     })
   }
 
   /**
-   * Draft → validated, for the revision the doctor has on screen. The server
-   * generates and stores the PDF in the same step. Doctor only.
+   * Draft → validated, for the exact state the doctor was shown: the draft's
+   * revision and the digest of everything its PDF is built from. The server
+   * generates and stores the PDF in the same step, or answers 409
+   * `REPORT_CHANGED` if anything moved. Doctor only.
    */
-  validateReport(reportId: number, revision: number): Promise<ReportRecord> {
+  validateReport(reportId: number, approval: ReportApproval): Promise<ReportRecord> {
     return request<ReportRecord>(`/reports/${reportId}/validate`, {
       method: "POST",
-      body: JSON.stringify({ revision }),
+      body: JSON.stringify({
+        revision: approval.revision,
+        inputs_digest: approval.inputs_digest,
+      }),
     })
   }
 

@@ -7,6 +7,7 @@ import {
   type CreateReportInput,
   type ReportWithArteries,
 } from "../db/reports.js";
+import { computeInputsDigest, readPdfInputs } from "../pdf/report-inputs.js";
 import { ensureTestUser } from "./auth.js";
 
 // Test-only helpers for the draft → validated lifecycle. A patient holds one
@@ -15,6 +16,21 @@ import { ensureTestUser } from "./auth.js";
 
 /** Placeholder bytes: tests of the real PDF go through the HTTP route. */
 export const TEST_PDF_BYTES = new TextEncoder().encode("%PDF-1.4\n% document de test\n");
+
+/**
+ * The body `POST /reports/:id/validate` expects for the report as it stands
+ * right now — and `revision` alone is what `PUT /reports/:id` expects. For
+ * tests whose subject is not the revision / digest check itself.
+ */
+export function approvalFor(
+  db: Database.Database,
+  reportId: number,
+): { revision: number; inputs_digest: string } {
+  const report = getReport(db, reportId);
+  const inputs = report ? readPdfInputs(db, report.patient_id) : undefined;
+  if (!report || !inputs) throw new Error("approvalFor: unknown report");
+  return { revision: report.revision, inputs_digest: computeInputsDigest(report, inputs) };
+}
 
 /** Validates a draft directly in the database, as the test doctor. */
 export function validateForTest(

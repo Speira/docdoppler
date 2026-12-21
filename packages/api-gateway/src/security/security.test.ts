@@ -13,6 +13,7 @@ import { ROOT_POLICIES } from "../auth/policy.js";
 import { DEFAULT_AUTH_SETTINGS } from "../config.js";
 import { createConnection } from "../db/index.js";
 import { createUserWithPassword, signedIn, TEST_SCRYPT_PARAMS } from "../testing/auth.js";
+import { approvalFor } from "../testing/reports.js";
 import { createErrorHandler } from "./errors.js";
 import {
   API_CONTENT_SECURITY_POLICY,
@@ -132,7 +133,7 @@ describe("security headers", () => {
       .post(`/api/patients/${patient.body.id}/reports`)
       .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
     // A PDF exists only for a validated report.
-    await doctor.post(`/api/reports/${report.body.id}/validate`).send({ revision: 1 });
+    await doctor.post(`/api/reports/${report.body.id}/validate`).send(approvalFor(db, report.body.id));
     const pdf = await doctor.get(`/api/reports/${report.body.id}/pdf`);
     expect(pdf.status).toBe(200);
     expect(pdf.headers["cache-control"]).toBe("no-store");
@@ -285,7 +286,7 @@ describe("log hygiene (roadmap B4, API half)", () => {
       })
     ).body;
     await call("get", `/api/patients/${patient.id}/reports`);
-    await call("post", `/api/reports/${report.id}/validate`).send({ revision: 1 });
+    await call("post", `/api/reports/${report.id}/validate`).send(approvalFor(db, report.id));
     const pdf = await call("get", `/api/reports/${report.id}/pdf`);
     expect(pdf.status).toBe(200);
     await call("get", "/api/worklist?date=2026-08-13");

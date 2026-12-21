@@ -79,8 +79,8 @@ runtime-only.
 
 ### Progress (2026-12-21, branch `feat/production-readiness`)
 
-All code tasks of Stage 1 are written and their automated tests pass (API 803,
-frontend 211, shared-labels 19, bridge 137, scrub-sr 31, backup 37 checks).
+All code tasks of Stage 1 are written and their automated tests pass (API 822,
+frontend 221, shared-labels 19, bridge 137, scrub-sr 31, backup 37 checks).
 **None of it has been checked in a running browser, installed as a service, or
 tried against the ME8** — that is tracks E1 and the hand-check lists below.
 
@@ -116,7 +116,7 @@ tried against the ME8** — that is tracks E1 and the hand-check lists below.
 | F7 | Open | What happens to a patient's raw SRs on archive |
 | F8 | Done | — |
 | F9 | **Open — doctor**: patient name in PDF file name and metadata | — |
-| Review | Fixed: login race, worklist DNS rebinding, fail-open sign-out | Residual: any local non-browser process can read `/worklist`; a shared secret needs a bridge change |
+| Review | Fixed: login race, worklist DNS rebinding, fail-open sign-out; draft saves checked against the loaded revision; validation bound to a digest of every PDF input | Residual: any local non-browser process can read `/worklist`; a shared secret needs a bridge change |
 
 Consequences of the validation step to know before the pilot: every report that
 existed before the upgrade is now a draft with no downloadable PDF until the

@@ -7,7 +7,7 @@ import { createApp } from "../app.js";
 import { createConnection, ONE_DRAFT_PER_PATIENT_INDEX } from "../db/index.js";
 import { DRAFT_WATERMARK_TEXT } from "../pdf/report-pdf.js";
 import { ensureTestUser, signedIn } from "../testing/auth.js";
-import { TEST_PDF_BYTES, validateForTest } from "../testing/reports.js";
+import { approvalFor, TEST_PDF_BYTES, validateForTest } from "../testing/reports.js";
 
 // Draft → validated lifecycle, the frozen PDF and the overridable derived
 // values (roadmap C3, C4, F2, F3). Identities are obviously fake.
@@ -40,8 +40,17 @@ describe("report lifecycle", () => {
     (await doctor.post("/api/patients").send({ ...PATIENT, ...overrides })).body;
   const newDraft = async (patientId: number, body: object = {}) =>
     (await doctor.post(`/api/patients/${patientId}/reports`).send({ ...REPORT, ...body })).body;
-  const validate = (report: { id: number; revision: number }) =>
-    doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision });
+  // Validates with the revision and digest the caller holds; a caller that only
+  // names a revision gets the digest of the report as it stands.
+  const validate = (report: { id: number; revision: number; inputs_digest?: string }) =>
+    doctor.post(`/api/reports/${report.id}/validate`).send({
+      revision: report.revision,
+      inputs_digest: report.inputs_digest ?? approvalFor(db, report.id).inputs_digest,
+    });
+  /** The stored revision: what a client that just read the draft would send back. */
+  const rev = (id: number) =>
+    (db.prepare("SELECT revision FROM reports WHERE id = ?").get(id) as { revision: number })
+      .revision;
   const statusOf = (id: number) =>
     (db.prepare("SELECT status FROM reports WHERE id = ?").get(id) as { status: string }).status;
   const documents = () =>
@@ -122,6 +131,7 @@ describe("report lifecycle", () => {
       expect(draft.mi_ips_droit).toBe(0.86);
 
       const updated = await doctor.put(`/api/reports/${draft.id}`).send({
+        revision: rev(draft.id),
         ...REPORT,
         conclusion: "Deuxième version",
         membres_inferieurs: {
@@ -147,7 +157,7 @@ describe("report lifecycle", () => {
         },
       });
 
-      const again = await doctor.put(`/api/reports/${draft.id}`).send(REPORT);
+      const again = await doctor.put(`/api/reports/${draft.id}`).send({ ...REPORT, revision: rev(draft.id) });
       expect(again.body.revision).toBe(3);
       expect(again.body.conclusion).toBe("");
       expect(again.body.arteres).toEqual({});
@@ -161,13 +171,13 @@ describe("report lifecycle", () => {
       const invalid = await doctor.put(`/api/reports/${draft.id}`).send({ exam_date: "2026-08-13" });
       expect(invalid.status).toBe(400);
       expect(invalid.body).toEqual({ error: "DOCTOR_NAME_REQUIRED" });
-      const unknown = await doctor.put("/api/reports/424242").send(REPORT);
+      const unknown = await doctor.put("/api/reports/424242").send({ ...REPORT, revision: 1 });
       expect(unknown.status).toBe(404);
       expect(unknown.body).toEqual({ error: "REPORT_NOT_FOUND" });
 
       await doctor.post(`/api/patients/${patient.id}/archive`);
       for (const response of [
-        await doctor.put(`/api/reports/${draft.id}`).send(REPORT),
+        await doctor.put(`/api/reports/${draft.id}`).send({ ...REPORT, revision: rev(draft.id) }),
         await validate(draft),
       ]) {
         expect(response.status).toBe(409);
@@ -255,7 +265,7 @@ describe("report lifecycle", () => {
       }
 
       // Saved again elsewhere in the meantime: the revision on screen is stale.
-      await doctor.put(`/api/reports/${draft.id}`).send({ ...REPORT, conclusion: "Modifiée" });
+      await doctor.put(`/api/reports/${draft.id}`).send({ revision: rev(draft.id), ...REPORT, conclusion: "Modifiée" });
       const stale = await validate(draft);
       expect(stale.status).toBe(409);
       expect(stale.body).toEqual({ error: "REPORT_CHANGED" });
@@ -272,7 +282,7 @@ describe("report lifecycle", () => {
 
       for (const response of [
         await validate(draft),
-        await doctor.put(`/api/reports/${draft.id}`).send({ ...REPORT, conclusion: "Après coup" }),
+        await doctor.put(`/api/reports/${draft.id}`).send({ revision: rev(draft.id), ...REPORT, conclusion: "Après coup" }),
         await doctor.get(`/api/reports/${draft.id}/draft-pdf`),
       ]) {
         expect(response.status).toBe(409);
@@ -496,7 +506,7 @@ describe("report lifecycle", () => {
       const text = async () =>
         (await pagesOf((await doctor.get(`/api/reports/${draft.id}/draft-pdf`).buffer(true)).body))[0];
       expect(await text()).toContain("Avant");
-      await doctor.put(`/api/reports/${draft.id}`).send({ ...REPORT, conclusion: "Après" });
+      await doctor.put(`/api/reports/${draft.id}`).send({ revision: rev(draft.id), ...REPORT, conclusion: "Après" });
       await doctor.put("/api/settings").send({ doctor_name: "Dr Nouveau" });
       const after = await text();
       expect(after).toContain("Après");
@@ -568,6 +578,7 @@ describe("report lifecycle", () => {
 
       // Pressures, diameter and spectre all change; the overrides are sent back as they were.
       const updated = await doctor.put(`/api/reports/${draft.id}`).send({
+        revision: rev(draft.id),
         ...REPORT,
         aorte_abdominale: { ...overrides.aorte_abdominale, diametre: "40" },
         membres_inferieurs: {
@@ -623,6 +634,7 @@ describe("report lifecycle", () => {
       expect(page).not.toContain("Flux :");
 
       const back = await doctor.put(`/api/reports/${draft.id}`).send({
+        revision: rev(draft.id),
         ...REPORT,
         aorte_abdominale: { diametre: "22" },
         membres_inferieurs: {
@@ -765,6 +777,207 @@ describe("report lifecycle", () => {
       const [page] = await pagesOf(issued.body);
       expect(page).toContain("34 mm (Anévrisme)");
       expect(page).toContain("Repères");
+    });
+  });
+
+  // Two people work at the same time from two computers, and the same doctor
+  // account can be open twice. A save names the revision it started from.
+  describe("draft saves: optimistic concurrency", () => {
+    const stored = (id: number) =>
+      db.prepare("SELECT status, revision, conclusion FROM reports WHERE id = ?").get(id);
+
+    it("refuses a save from a stale revision and leaves the newer content alone", async () => {
+      const patient = await newPatient();
+      const draft = await newDraft(patient.id, { conclusion: "Version initiale" });
+
+      // Tab A saves; tab B still holds revision 1 and saves over it.
+      const tabA = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, conclusion: "Onglet A", revision: draft.revision });
+      expect(tabA.status).toBe(200);
+      const tabB = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, conclusion: "Onglet B", revision: draft.revision });
+      expect(tabB.status).toBe(409);
+      expect(tabB.body).toEqual({ error: "REPORT_CHANGED" });
+      expect(stored(draft.id)).toEqual({ status: "draft", revision: 2, conclusion: "Onglet A" });
+      // A revision from the future is no better than one from the past.
+      const ahead = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, conclusion: "Onglet B", revision: 7 });
+      expect(ahead.body).toEqual({ error: "REPORT_CHANGED" });
+      expect(stored(draft.id)).toEqual({ status: "draft", revision: 2, conclusion: "Onglet A" });
+      // A refused save leaves no REPORT_UPDATE success in the audit log.
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'REPORT_UPDATE' AND outcome = 'success'",
+          )
+          .get(),
+      ).toEqual({ n: 1 });
+    });
+
+    it("accepts successive saves that each name the revision they got back", async () => {
+      const patient = await newPatient();
+      const draft = await newDraft(patient.id);
+      const first = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, conclusion: "Un", revision: draft.revision });
+      expect(first.body).toMatchObject({ revision: 2, conclusion: "Un" });
+      const second = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, conclusion: "Deux", revision: first.body.revision });
+      expect(second.status).toBe(200);
+      expect(second.body).toMatchObject({ revision: 3, conclusion: "Deux" });
+    });
+
+    it("requires the revision", async () => {
+      const patient = await newPatient();
+      const draft = await newDraft(patient.id, { conclusion: "Intacte" });
+      for (const revision of [undefined, "1", 0, 1.5, null]) {
+        const response = await doctor
+          .put(`/api/reports/${draft.id}`)
+          .send({ ...REPORT, conclusion: "Écrasée", revision });
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({ error: "REPORT_REVISION_REQUIRED" });
+      }
+      expect(stored(draft.id)).toEqual({ status: "draft", revision: 1, conclusion: "Intacte" });
+    });
+
+    it("still says 'already validated' rather than 'changed' once the report is validated", async () => {
+      const patient = await newPatient();
+      const draft = await newDraft(patient.id);
+      await validate(draft);
+      const response = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, revision: draft.revision });
+      expect(response.body).toEqual({ error: "REPORT_ALREADY_VALIDATED" });
+    });
+  });
+
+  // The issued PDF also prints the patient's identity, the latest risk-factor
+  // entry and the clinic settings. The doctor's approval is for all of it.
+  describe("validation is bound to everything the PDF is built from", () => {
+    const draftOf = async (patientId: number) =>
+      (await doctor.get(`/api/patients/${patientId}/reports/draft`)).body.draft;
+    const issuedText = async (id: number) =>
+      (await pagesOf((await doctor.get(`/api/reports/${id}/pdf`).buffer(true)).body)).join(" ");
+
+    it("hands out the same digest on create, read, save and preview while nothing changes", async () => {
+      const patient = await newPatient();
+      const draft = await newDraft(patient.id, { conclusion: "Stable" });
+      expect(draft.inputs_digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(draft.pdf_context).toMatchObject({
+        patient: { last_name: "Quetzalcoatl", first_name: "Zébulon", dob: "1931-07-09", sex: "M" },
+        risk_factors: { diabetes: 0, smoking: 0 },
+        settings: { print_reference_notes: 1 },
+      });
+
+      const firstRead = await draftOf(patient.id);
+      const secondRead = await draftOf(patient.id);
+      expect(firstRead.inputs_digest).toBe(draft.inputs_digest);
+      expect(secondRead.inputs_digest).toBe(draft.inputs_digest);
+      const preview = await doctor.get(`/api/reports/${draft.id}/draft-pdf`);
+      expect(preview.headers["x-report-inputs-digest"]).toBe(draft.inputs_digest);
+
+      // A save is a new revision, hence a new digest — the same everywhere again.
+      const saved = await doctor
+        .put(`/api/reports/${draft.id}`)
+        .send({ ...REPORT, conclusion: "Stable", revision: draft.revision });
+      expect(saved.body.inputs_digest).not.toBe(draft.inputs_digest);
+      expect((await draftOf(patient.id)).inputs_digest).toBe(saved.body.inputs_digest);
+      expect(
+        (await doctor.get(`/api/reports/${draft.id}/draft-pdf`)).headers["x-report-inputs-digest"],
+      ).toBe(saved.body.inputs_digest);
+
+      // A settings field the PDF does not print leaves the digest alone.
+      await doctor.put("/api/settings").send({ propose_flux: false });
+      expect((await draftOf(patient.id)).inputs_digest).toBe(saved.body.inputs_digest);
+      // The validated report no longer carries one.
+      const validated = await validate(saved.body);
+      expect(validated.status).toBe(200);
+      expect(validated.body.inputs_digest).toBeUndefined();
+    });
+
+    it("requires the digest", async () => {
+      const patient = await newPatient();
+      const draft = await newDraft(patient.id);
+      for (const inputs_digest of [undefined, "", "abc", 12, draft.inputs_digest.toUpperCase()]) {
+        const response = await doctor
+          .post(`/api/reports/${draft.id}/validate`)
+          .send({ revision: draft.revision, inputs_digest });
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({ error: "REPORT_INPUTS_DIGEST_REQUIRED" });
+      }
+      expect(statusOf(draft.id)).toBe("draft");
+      expect(documents()).toBe(0);
+    });
+
+    it.each([
+      [
+        "the secretary renamed the patient",
+        async (patientId: number) => {
+          await secretary.patch(`/api/patients/${patientId}`).send({ last_name: "Renommé" });
+        },
+        "RENOMMÉ Zébulon",
+      ],
+      [
+        "the secretary added a risk-factor entry",
+        async (patientId: number) => {
+          await secretary.post(`/api/patients/${patientId}/risk-factors`).send({ smoking: true });
+        },
+        "Bilan vasculaire : Tabagisme",
+      ],
+      [
+        "the clinic settings changed",
+        async () => {
+          await doctor.put("/api/settings").send({ doctor_name: "Dr Remplaçant" });
+        },
+        "Dr Remplaçant",
+      ],
+    ])(
+      "refuses the approval when %s since the doctor last saw the draft",
+      async (_label, change, expectedInPdf) => {
+        const patient = await newPatient();
+        const draft = await newDraft(patient.id, { conclusion: "Conclusion relue" });
+        const validations = () =>
+          db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'REPORT_VALIDATE' AND outcome = 'success'").get();
+
+        await change(patient.id);
+
+        // Same revision, old digest: the doctor approved a document that no longer exists.
+        const stale = await validate(draft);
+        expect(stale.status).toBe(409);
+        expect(stale.body).toEqual({ error: "REPORT_CHANGED" });
+        expect(
+          db.prepare("SELECT status, revision, validated_at FROM reports WHERE id = ?").get(draft.id),
+        ).toEqual({ status: "draft", revision: draft.revision, validated_at: null });
+        expect(documents()).toBe(0);
+        expect(validations()).toEqual({ n: 0 });
+
+        // After a fresh look the draft carries the new digest and context…
+        const fresh = await draftOf(patient.id);
+        expect(fresh.revision).toBe(draft.revision);
+        expect(fresh.inputs_digest).not.toBe(draft.inputs_digest);
+        expect(fresh.pdf_context).not.toEqual(draft.pdf_context);
+        // …and validating that issues a document with the new data.
+        const done = await validate(fresh);
+        expect(done.status).toBe(200);
+        expect(documents()).toBe(1);
+        expect(await issuedText(draft.id)).toContain(expectedInPdf);
+      },
+    );
+
+    it("is not fooled by a digest taken from another report", async () => {
+      const patient = await newPatient();
+      const other = await newPatient({ last_name: "Autre" });
+      const draft = await newDraft(patient.id);
+      const otherDraft = await newDraft(other.id);
+      const response = await doctor
+        .post(`/api/reports/${draft.id}/validate`)
+        .send({ revision: draft.revision, inputs_digest: otherDraft.inputs_digest });
+      expect(response.body).toEqual({ error: "REPORT_CHANGED" });
+      expect(documents()).toBe(0);
     });
   });
 });

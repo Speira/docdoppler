@@ -1,10 +1,15 @@
-import { MI_ARTERY_KEYS, MI_SIDES } from '@speira-docdoppler/shared-labels'
+import {
+  MI_ARTERY_KEYS,
+  MI_SIDES,
+  formatRiskFactorList,
+} from '@speira-docdoppler/shared-labels'
 import { roleCan } from '#/features/authFeatures/permissions'
 import { sessionStore } from '#/features/authFeatures/sessionStore'
 import { ApiError } from '#/services/api-error'
 import { patientService } from '#/services/patient-service'
 import { reportService } from '#/services/report-service'
 import { settingsService } from '#/services/settings-service'
+import { formatDateFR } from '#/lib/date'
 import { getReportBuilderDefaultValues } from './consts'
 import { parseOptionalNumber } from './ips'
 import {
@@ -17,6 +22,7 @@ import type { PatientWithRiskFactors } from '#/services/patient-service'
 import type {
   ArteryInput,
   CreateReportInput,
+  PdfContext,
   ReportRecord,
 } from '#/services/report-service'
 import type { ClinicSettingsRecord } from '#/services/settings-service'
@@ -187,21 +193,113 @@ export class ReportBuilderHelper {
     }
   }
 
-  /** Saves the draft: created on the first save, replaced afterwards. */
+  /**
+   * Saves the draft: created on the first save, replaced afterwards. A
+   * replacement names the revision this screen last received, so a draft
+   * saved elsewhere in the meantime is never overwritten (`REPORT_CHANGED`).
+   */
   static saveDraft(
     patientId: number,
-    draftId: number | null,
+    draft: Pick<ReportRecord, 'id' | 'revision'> | null,
     values: ReportBuilderFormValues,
   ): Promise<ReportRecord> {
     const payload = ReportBuilderHelper.payloadFor(values)
-    return draftId === null
+    return draft === null
       ? reportService.createReport(patientId, payload)
-      : reportService.updateDraft(draftId, payload)
+      : reportService.updateDraft(draft.id, payload, draft.revision)
   }
 
-  /** Validates the saved draft exactly as the doctor has it on screen. */
-  static validate(report: Pick<ReportRecord, 'id' | 'revision'>): Promise<ReportRecord> {
-    return reportService.validateReport(report.id, report.revision)
+  /**
+   * Validates the saved draft exactly as the doctor was shown it: its
+   * revision and the digest of everything the PDF is built from. Without a
+   * digest nothing is sent — there is no state to approve.
+   */
+  static validate(
+    report: Pick<ReportRecord, 'id' | 'revision' | 'inputs_digest'>,
+  ): Promise<ReportRecord> {
+    if (!report.inputs_digest) {
+      return Promise.reject(new ApiError('REPORT_INPUTS_DIGEST_REQUIRED'))
+    }
+    return reportService.validateReport(report.id, {
+      revision: report.revision,
+      inputs_digest: report.inputs_digest,
+    })
+  }
+
+  /**
+   * The server refused because the draft — or, on validation, the patient
+   * file, risk factors or settings — is no longer what this screen holds.
+   */
+  static isChangedElsewhere(error: unknown): boolean {
+    return error instanceof ApiError && error.code === 'REPORT_CHANGED'
+  }
+
+  /** Patient, settings and draft again, as the server has them now. */
+  static async reload(patientId: number): Promise<{
+    patient: PatientWithRiskFactors
+    settings: ClinicSettingsRecord
+    draft: ReportRecord | null
+  }> {
+    const [patient, settings, draft] = await Promise.all([
+      ReportBuilderHelper.loadPatient(patientId),
+      ReportBuilderHelper.loadSettings(),
+      ReportBuilderHelper.loadDraft(patientId),
+    ])
+    return { patient, settings, draft }
+  }
+
+  /**
+   * Whether what the PDF takes from the patient file and the settings differs
+   * between two answers of the server. Unknown on either side (first save, a
+   * report that is not a draft) is "not changed": there is nothing to compare.
+   */
+  static contextChanged(
+    before: PdfContext | null | undefined,
+    after: PdfContext | null | undefined,
+  ): boolean {
+    if (!before || !after) return false
+    const flat = (context: PdfContext) =>
+      JSON.stringify(
+        [context.patient, context.risk_factors, context.settings].map((group) =>
+          Object.entries(group).sort(([a], [b]) => a.localeCompare(b)),
+        ),
+      )
+    return flat(before) !== flat(after)
+  }
+
+  /**
+   * The context as the validation dialog words it — the same information, in
+   * the same order, as the PDF's identity line, "Bilan vasculaire" line,
+   * letterhead and TECHNIQUE paragraph. Display only: the PDF's own wording
+   * is the server's.
+   */
+  static contextLines(context: PdfContext): {
+    identity: string
+    riskFactors: string | null
+    letterhead: string[]
+    machine: string | null
+  } {
+    const { patient, settings } = context
+    const sex =
+      patient.sex === 'F' ? 'féminin' : patient.sex === 'M' ? 'masculin' : 'non précisé'
+    const serviceDate = settings.mindray_service_date
+      ? `mis en service le ${formatDateFR(settings.mindray_service_date)}`
+      : ''
+    const machine = [settings.mindray_characteristics, serviceDate]
+      .filter((part) => part !== '')
+      .join(', ')
+    return {
+      identity: `${patient.last_name.toUpperCase()} ${patient.first_name}, né(e) le ${formatDateFR(patient.dob)}, de sexe ${sex}`,
+      riskFactors: formatRiskFactorList(context.risk_factors),
+      letterhead: [
+        settings.doctor_name,
+        settings.professional_membership,
+        settings.rpps_number && `RPPS : ${settings.rpps_number}`,
+        settings.adeli_number && `N° Adeli : ${settings.adeli_number}`,
+        settings.address && `Adresse : ${settings.address}`,
+      ].filter((part) => part !== ''),
+      machine: machine === '' ? null : machine,
+    }
   }
 
   static isValidated(report: Pick<ReportRecord, 'status'> | null): boolean {

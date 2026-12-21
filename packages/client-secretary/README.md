@@ -232,16 +232,40 @@ Everything below is in `features/reportFeatures/` unless stated.
   draft reopens with its stored values (`valuesFromReport`); otherwise the
   form starts from the defaults.
 - "Enregistrer le brouillon" → `ReportBuilderHelper.saveDraft` (`POST` the
-  first time, `PUT` afterwards). After each save the form is **reset from the
-  server's answer**, so the screen shows what is stored and is no longer dirty.
+  first time, `PUT` afterwards — the `PUT` carries the `revision` this screen
+  last received). After each save the form is **reset from the server's
+  answer**, so the screen shows what is stored and is no longer dirty.
+- **Draft saved elsewhere** (`409 REPORT_CHANGED` on save — another tab or
+  computer): the form is **not** reset. A persistent alert above the action
+  bar says the save was refused and what was typed is still on screen but not
+  stored; "Charger la version enregistrée" asks for confirmation, then
+  `ReportBuilderHelper.reload` replaces patient, settings and draft with the
+  server's. Never discard the doctor's input without that explicit step.
 - "Aperçu PDF (brouillon)" is a link to `reportService.draftPdfUrl(id)`,
   enabled only for a saved draft with no unsaved change — the preview is
   rendered from the database, not from the screen.
 - "Valider le compte rendu" saves first, then opens `ValidateReportDialog`
   with the saved report: final IPS / aorta band / Flux values each tagged
-  calculé or saisi, the risk-factor line, whether Repères print, and the
-  statement. Confirming calls `validate` with the report's `revision`; a
-  `REPORT_CHANGED` answer means reload and look again.
+  calculé or saisi, then what the PDF takes from outside the report —
+  patient identity, risk-factor line, letterhead, machine, whether Repères
+  print — and the statement. That outside data is `report.pdf_context`, sent
+  by the server with the draft in the same answer as `inputs_digest`
+  (`ReportBuilderHelper.contextLines` words it); do not rebuild it from the
+  patient/settings the page loaded earlier. Confirming calls `validate` with
+  the report's `revision` **and** `inputs_digest`.
+- **Validation refused** (`409 REPORT_CHANGED`: the patient file, risk
+  factors, settings or draft moved since): nothing was issued; the builder
+  reloads patient, settings and draft, shows a persistent alert, and the next
+  dialog carries a warning plus a checkbox ("J’ai relu les données à jour…")
+  that must be ticked before "Valider" is enabled (`reviewRequired`). The same
+  warning + checkbox appear when a save answer's `pdf_context` differs from
+  the previous one (`ReportBuilderHelper.contextChanged`).
+- A preview is **not** required before validating (decision 2026-12-21): the
+  preview opens by plain navigation in a new tab, so the page cannot know
+  which state was previewed; the dialog's own data and the server check carry
+  the guarantee instead.
+- `ReportBuilderView` keeps patient and settings in state (they can be
+  reloaded) and is keyed by `patientId`.
 - Once validated the whole form sits in one `<fieldset disabled>`, the action
   bar is gone, and a banner shows "Validé le … par …"
   (`formatUtcTimestampFR` in `lib/date.ts` — server timestamps are UTC) with
@@ -280,7 +304,8 @@ brouillon" for the doctor. A draft counts as "Avec rapport" in the list filter
 and the home count.
 
 **Error labels.** `REPORT_DRAFT_EXISTS`, `REPORT_ALREADY_VALIDATED`,
-`REPORT_NOT_VALIDATED`, `REPORT_REVISION_REQUIRED`, `REPORT_CHANGED` have
+`REPORT_NOT_VALIDATED`, `REPORT_REVISION_REQUIRED`,
+`REPORT_INPUTS_DIGEST_REQUIRED`, `REPORT_CHANGED` have
 French labels in `services/report-service.ts`.
 
 ## Pressure bounds in the report form (since 2026-12-21)

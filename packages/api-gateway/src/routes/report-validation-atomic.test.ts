@@ -22,7 +22,7 @@ describe("validation and its PDF are one transaction", () => {
   let db: Database.Database;
   let app: Express;
   let doctor: ReturnType<typeof signedIn>;
-  let report: { id: number; revision: number; patient_id: number };
+  let report: { id: number; revision: number; patient_id: number; inputs_digest: string };
 
   const state = () => ({
     report: db.prepare("SELECT status, validated_at, revision FROM reports").get(),
@@ -53,7 +53,9 @@ describe("validation and its PDF are one transaction", () => {
   });
 
   const validate = () =>
-    doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision });
+    doctor
+      .post(`/api/reports/${report.id}/validate`)
+      .send({ revision: report.revision, inputs_digest: report.inputs_digest });
 
   it("a failed PDF generation aborts the validation", async () => {
     pdf.build.mockRejectedValue(new Error("police introuvable"));
@@ -77,6 +79,16 @@ describe("validation and its PDF are one transaction", () => {
     await doctor.get(`/api/reports/${report.id}/pdf`);
     await doctor.get(`/api/reports/${report.id}/pdf`);
     expect(pdf.build).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not even start generating when the approved digest is no longer the current one", async () => {
+    pdf.build.mockResolvedValue(BYTES);
+    db.prepare("UPDATE patients SET last_name = 'Autre'").run();
+    const response = await validate();
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({ error: "REPORT_CHANGED" });
+    expect(pdf.build).not.toHaveBeenCalled();
+    expect(state()).toEqual(untouched);
   });
 
   it.each([

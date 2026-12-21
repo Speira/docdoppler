@@ -10,9 +10,11 @@ import {
   REPORT_SECTION_LABELS,
   formatRiskFactorList,
 } from "@speira-docdoppler/shared-labels";
-import type { PatientRow, RiskFactorsRow } from "../db/patients.js";
-import type { ReportRow, ReportWithArteries } from "../db/reports.js";
-import type { ClinicSettingsRow } from "../db/settings.js";
+import type { PdfPatient, PdfReport, PdfRiskFactors, PdfSettings } from "./report-inputs.js";
+
+// The parameters below are typed with the `Pdf*` projections on purpose: a
+// column this file reads must be listed in report-inputs.ts, which is what the
+// validation digest covers. Do not widen them back to the full row types.
 
 const TSA_REFERENCE_NOTE =
   "Repères : ACC = IMT. Bulbe = présence ou absence de plaque. " +
@@ -108,13 +110,13 @@ function formatDateFR(isoDate: string | null): string {
 
 // "O" is the DICOM code for a sex that is neither M nor F; it renders as the
 // epicene "né(e)" and as "non précisé" rather than forcing a gendered form.
-function bornLabel(sex: PatientRow["sex"]): string {
+function bornLabel(sex: PdfPatient["sex"]): string {
   if (sex === "F") return "née";
   if (sex === "M") return "né";
   return "né(e)";
 }
 
-function sexLabel(sex: PatientRow["sex"]): string {
+function sexLabel(sex: PdfPatient["sex"]): string {
   if (sex === "F") return "féminin";
   if (sex === "M") return "masculin";
   return "non précisé";
@@ -129,8 +131,8 @@ function sanitizeForFilename(value: string): string {
 }
 
 export function buildReportPdfFilename(
-  patient: PatientRow,
-  report: Pick<ReportRow, "exam_date" | "id">,
+  patient: Pick<PdfPatient, "last_name" | "first_name">,
+  report: Pick<PdfReport, "exam_date" | "id">,
   options: ReportPdfOptions = {},
 ): string {
   const lastName = sanitizeForFilename(patient.last_name).toUpperCase();
@@ -143,7 +145,9 @@ export function buildReportPdfFilename(
 const FALLBACK_TECHNIQUE_SENTENCE =
   "Examen réalisé avec l'échographe vasculaire (appareil à renseigner via les paramètres du cabinet).";
 
-function buildTechniqueParagraph(settings: ClinicSettingsRow): string {
+function buildTechniqueParagraph(
+  settings: Pick<PdfSettings, "mindray_characteristics" | "mindray_service_date">,
+): string {
   const characteristics = settings.mindray_characteristics.trim();
   if (!characteristics && !settings.mindray_service_date) {
     return FALLBACK_TECHNIQUE_SENTENCE;
@@ -242,10 +246,10 @@ export function wrapText(
 }
 
 export async function buildReportPdf(
-  patient: PatientRow,
-  riskFactors: RiskFactorsRow | undefined,
-  report: ReportWithArteries,
-  settings: ClinicSettingsRow,
+  patient: PdfPatient,
+  riskFactors: PdfRiskFactors | undefined,
+  report: PdfReport,
+  settings: PdfSettings,
   options: ReportPdfOptions = {},
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();

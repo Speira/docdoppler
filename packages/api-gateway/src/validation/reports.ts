@@ -12,6 +12,7 @@ import {
   type ValueSource,
 } from "@speira-docdoppler/shared-labels";
 import type { ArteriesInputBySide } from "../db/arteries.js";
+import { isInputsDigest } from "../pdf/report-inputs.js";
 
 export type ReportValidationErrorCode =
   | "DOCTOR_NAME_REQUIRED"
@@ -20,7 +21,8 @@ export type ReportValidationErrorCode =
   | "REPORT_FIELD_INVALID"
   | "PRESSURE_OUT_OF_RANGE"
   | "REPORT_PAGINATION_INVALID"
-  | "REPORT_REVISION_REQUIRED";
+  | "REPORT_REVISION_REQUIRED"
+  | "REPORT_INPUTS_DIGEST_REQUIRED";
 
 export type ReportValidationResult<T> =
   | { valid: true; data: T }
@@ -277,9 +279,9 @@ export function validateReportListQuery(
 }
 
 /**
- * `POST /reports/:id/validate` must name the draft revision the doctor had on
- * screen, so a draft changed in the meantime (another tab) is never validated
- * unseen.
+ * `PUT /reports/:id` and `POST /reports/:id/validate` must name the draft
+ * revision the doctor had on screen, so a draft changed in the meantime
+ * (another tab, another computer) is neither overwritten nor validated unseen.
  */
 export function validateRevision(body: unknown): ReportValidationResult<number> {
   const revision = ((body ?? {}) as Record<string, unknown>).revision;
@@ -287,4 +289,17 @@ export function validateRevision(body: unknown): ReportValidationResult<number> 
     return { valid: false, error: "REPORT_REVISION_REQUIRED" };
   }
   return { valid: true, data: revision };
+}
+
+/**
+ * `POST /reports/:id/validate` must also name the digest of everything the
+ * PDF is built from (see pdf/report-inputs.ts), as the doctor last received
+ * it: the approval is for that exact state, not only for the draft's text.
+ */
+export function validateInputsDigest(body: unknown): ReportValidationResult<string> {
+  const digest = ((body ?? {}) as Record<string, unknown>).inputs_digest;
+  if (!isInputsDigest(digest)) {
+    return { valid: false, error: "REPORT_INPUTS_DIGEST_REQUIRED" };
+  }
+  return { valid: true, data: digest };
 }

@@ -375,14 +375,18 @@ export function createReport(
 }
 
 /**
- * Replaces the content of a draft and bumps its revision. Returns undefined
- * when the report does not exist or is no longer a draft — the caller tells
- * the two apart; the database would refuse the write on a validated row anyway.
+ * Replaces the content of a draft and bumps its revision — only if the draft
+ * is still at `expectedRevision`, the one the caller last read (optimistic
+ * concurrency: a stale tab cannot overwrite a newer save). Returns undefined,
+ * and writes nothing, when the report does not exist, is no longer a draft or
+ * has moved to another revision — the caller tells them apart; the database
+ * would refuse the write on a validated row anyway.
  */
 export function updateDraft(
   db: Database.Database,
   reportId: number,
   input: CreateReportInput,
+  expectedRevision: number,
 ): ReportWithArteries | undefined {
   const update = db.transaction((): boolean => {
     const derived = resolveDerivedValues(input, currentSwitches(db));
@@ -392,9 +396,9 @@ export function updateDraft(
            ${CONTENT_COLUMNS.map((column) => `${column} = ?`).join(", ")},
            revision = revision + 1,
            updated_at = datetime('now')
-         WHERE id = ? AND status = 'draft'`,
+         WHERE id = ? AND status = 'draft' AND revision = ?`,
       )
-      .run(...contentValues(input, derived), reportId);
+      .run(...contentValues(input, derived), reportId, expectedRevision);
     if (changes === 0) return false;
     saveArteries(db, reportId, derived.arteres);
     return true;

@@ -355,7 +355,10 @@ describe("GET /reports/:id/pdf", () => {
     // Only a validated report has a PDF to download.
     const validated = await signedIn(app, db)
       .post(`/api/reports/${reportResponse.body.id}/validate`)
-      .send({ revision: reportResponse.body.revision });
+      .send({
+        revision: reportResponse.body.revision,
+        inputs_digest: reportResponse.body.inputs_digest,
+      });
     return validated.body;
   }
 

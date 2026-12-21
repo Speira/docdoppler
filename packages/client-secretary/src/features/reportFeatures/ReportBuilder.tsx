@@ -6,7 +6,9 @@ import {
   ExternalLink,
   Eye,
   FileCheck,
+  RefreshCw,
   Save,
+  TriangleAlert,
 } from 'lucide-react'
 import { Fragment, Suspense, use, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +25,6 @@ import {
   MI_SIDE_LABELS,
   SPECTRE_OPTIONS,
   AORTE_BAND_LABELS,
-  formatRiskFactorList,
 } from '@speira-docdoppler/shared-labels'
 import type { MiArteryKey, MiSide } from '@speira-docdoppler/shared-labels'
 
@@ -182,6 +183,9 @@ function ReportBuilderGate({
 
   return (
     <ReportBuilderView
+      // The view keeps patient, settings and draft in state: never let one
+      // patient's state survive a move to another patient's report.
+      key={patientId}
       patientId={patientId}
       patientPromise={patientPromise}
       settingsPromise={settingsPromise}
@@ -601,12 +605,17 @@ function ReportBuilderView({
   /** The patient's draft to reopen; resolves to null to start a new report. */
   draftPromise: Promise<ReportRecord | null>
 }) {
-  const patient = use(patientPromise)
-  const settings = use(settingsPromise)
+  const initialPatient = use(patientPromise)
+  const initialSettings = use(settingsPromise)
   const initialDraft = use(draftPromise)
   const { t } = useTranslation()
   const canPreviewDraft = useCan('report.previewDraft')
   const canValidate = useCan('report.validate')
+  // Held in state, not read straight from the loader: the secretary edits the
+  // patient file from another computer while this screen is open, and a
+  // reload (below) must be able to bring the current values in.
+  const [patient, setPatient] = useState(initialPatient)
+  const [settings, setSettings] = useState(initialSettings)
   const switches = switchesFrom(settings)
 
   // The saved report: null until the first save, then the draft as the server
@@ -623,26 +632,97 @@ function ReportBuilderView({
   const [toValidate, setToValidate] = useState<ReportRecord | null>(null)
   const [validating, setValidating] = useState(false)
   const validated = ReportBuilderHelper.isValidated(report)
+  // A save was refused because the draft was saved elsewhere since this
+  // screen loaded it. What the doctor typed stays in the form, untouched,
+  // until they choose to load the stored version.
+  const [saveConflict, setSaveConflict] = useState(false)
+  const [confirmingReload, setConfirmingReload] = useState(false)
+  const [reloading, setReloading] = useState(false)
+  // The patient file, risk factors or settings moved since the doctor last
+  // saw this draft: the next validation asks for an explicit re-read. `notice`
+  // is the same fact on the page itself, once a validation was refused for it.
+  const [reviewRequired, setReviewRequired] = useState(false)
+  const [changedNotice, setChangedNotice] = useState(false)
+
+  // Brings in what the server holds now. Replaces the form's content: only
+  // ever called on the doctor's explicit request, or right after a refused
+  // validation (the form then holds nothing unsaved — it was just saved).
+  const reloadFromServer = async (): Promise<boolean> => {
+    setReloading(true)
+    try {
+      const fresh = await ReportBuilderHelper.reload(patientId)
+      const stored = fresh.draft
+        ? ReportBuilderHelper.valuesFromReport(fresh.draft)
+        : ReportBuilderHelper.defaultValuesFor(fresh.patient, fresh.settings)
+      setPatient(fresh.patient)
+      setSettings(fresh.settings)
+      setReport(fresh.draft)
+      setBaseline(stored)
+      form.reset(stored)
+      setSaveConflict(false)
+      return true
+    } catch (error) {
+      toast.error(t('Échec du rechargement'), {
+        description: t(reportApiErrorMessage(error)),
+      })
+      return false
+    } finally {
+      setReloading(false)
+    }
+  }
+
+  // The page's own identity card and switches follow a change the server
+  // just reported; the form is not touched.
+  const refreshPatientAndSettings = async () => {
+    try {
+      const [freshPatient, freshSettings] = await Promise.all([
+        ReportBuilderHelper.loadPatient(patientId),
+        ReportBuilderHelper.loadSettings(),
+      ])
+      setPatient(freshPatient)
+      setSettings(freshSettings)
+    } catch {
+      // Display only: the validation dialog shows the server's own values.
+    }
+  }
 
   const form = useReportBuilderForm(baseline, async (values) => {
     try {
-      const saved = await ReportBuilderHelper.saveDraft(
-        patientId,
-        report?.id ?? null,
-        values,
+      const saved = await ReportBuilderHelper.saveDraft(patientId, report, values)
+      // The save answer carries what the PDF takes from the patient file and
+      // the settings right now. If that differs from what came with the draft
+      // before, the doctor has not seen it yet.
+      const contextMoved = ReportBuilderHelper.contextChanged(
+        report?.pdf_context,
+        saved.pdf_context,
       )
+      if (contextMoved) {
+        setReviewRequired(true)
+        void refreshPatientAndSettings()
+      }
       // Reload the form from what the server stored, so the screen and the
       // draft cannot differ (and the form is no longer "dirty").
       const stored = ReportBuilderHelper.valuesFromReport(saved)
       setReport(saved)
       setBaseline(stored)
       form.reset(stored)
+      setSaveConflict(false)
       if (submitIntent.current === 'validate') {
         setToValidate(saved)
       } else {
         toast.success(t('Brouillon enregistré'))
       }
     } catch (error) {
+      if (ReportBuilderHelper.isChangedElsewhere(error)) {
+        // Nothing is reset: the form keeps every word the doctor typed.
+        setSaveConflict(true)
+        toast.error(t('Brouillon modifié ailleurs — rien n’a été enregistré'), {
+          description: t(
+            'Votre saisie est conservée à l’écran. Voir le message au-dessus des boutons.',
+          ),
+        })
+        return
+      }
       toast.error(t('Échec de l’enregistrement du brouillon'), {
         description: t(reportApiErrorMessage(error)),
       })
@@ -673,11 +753,31 @@ function ReportBuilderView({
       setBaseline(stored)
       form.reset(stored)
       setToValidate(null)
+      setReviewRequired(false)
+      setChangedNotice(false)
       toast.success(t('Compte rendu validé'), {
         description: t('Le PDF est établi et conservé.'),
       })
     } catch (error) {
       setToValidate(null)
+      if (ReportBuilderHelper.isChangedElsewhere(error)) {
+        // Nothing was issued. Bring in the current state (the form holds no
+        // unsaved input here: the dialog only opens on a fresh save) and make
+        // the next validation an explicit re-read.
+        setReviewRequired(true)
+        setChangedNotice(true)
+        const reloaded = await reloadFromServer()
+        toast.error(t('Validation refusée — le compte rendu n’a pas été établi'), {
+          description: reloaded
+            ? t(
+                'La fiche du patient, ses antécédents, les paramètres ou le brouillon ont changé depuis votre relecture. Les données ont été rechargées : relisez puis validez à nouveau.',
+              )
+            : t(
+                'La fiche du patient, ses antécédents, les paramètres ou le brouillon ont changé depuis votre relecture. Rechargez la page, relisez puis validez à nouveau.',
+              ),
+        })
+        return
+      }
       toast.error(t('Échec de la validation'), {
         description: t(reportApiErrorMessage(error)),
       })
@@ -1005,6 +1105,56 @@ function ReportBuilderView({
 
         </fieldset>
 
+        {!validated && saveConflict && (
+          <div
+            role="alert"
+            className="island-shell flex flex-wrap items-start gap-3 rounded-2xl border border-destructive/50 p-4"
+          >
+            <TriangleAlert
+              aria-hidden="true"
+              className="mt-0.5 h-5 w-5 shrink-0 text-destructive"
+            />
+            <div className="min-w-0 flex-1 basis-72 space-y-1 text-sm">
+              <p className="font-semibold">
+                {t('Ce brouillon a été modifié ailleurs : votre enregistrement a été refusé.')}
+              </p>
+              <p>
+                {t(
+                  'Une version plus récente a été enregistrée depuis un autre onglet ou un autre poste. Rien n’a été écrasé, et votre saisie reste affichée ici mais n’est pas enregistrée. Copiez ce que vous souhaitez garder, puis chargez la version enregistrée pour continuer.',
+                )}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={reloading}
+              onClick={() => setConfirmingReload(true)}
+            >
+              <RefreshCw />
+              {reloading ? t('Chargement…') : t('Charger la version enregistrée')}
+            </Button>
+          </div>
+        )}
+
+        {!validated && changedNotice && !saveConflict && (
+          <div
+            role="alert"
+            className="island-shell flex items-start gap-3 rounded-2xl border border-amber-500/50 p-4 text-sm"
+          >
+            <TriangleAlert aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold">
+                {t('La validation a été refusée : rien n’a été établi.')}
+              </p>
+              <p>
+                {t(
+                  'La fiche du patient, ses antécédents, les paramètres du cabinet ou le brouillon ont été modifiés depuis votre relecture. Cette page affiche maintenant les données à jour : relisez le compte rendu et son aperçu PDF, puis validez à nouveau.',
+                )}
+              </p>
+            </div>
+          </div>
+        )}
+
         {!validated && (
           <div
             role="group"
@@ -1085,15 +1235,28 @@ function ReportBuilderView({
       </form>
 
       <ValidateReportDialog
+        key={toValidate ? `${toValidate.id}-${toValidate.revision}` : 'closed'}
         report={toValidate}
-        switches={switches}
-        riskFactorLine={
-          formatRiskFactorList(patient.riskFactors ?? undefined) ??
-          t('Aucun antécédent renseigné.')
-        }
+        reviewRequired={reviewRequired}
         validating={validating}
         onCancel={() => setToValidate(null)}
         onConfirm={() => void confirmValidation()}
+      />
+      <UnsavedChangesDialog
+        open={confirmingReload}
+        onOpenChange={(open) => {
+          if (!open) setConfirmingReload(false)
+        }}
+        onConfirm={() => {
+          setConfirmingReload(false)
+          void reloadFromServer()
+        }}
+        title={t('Charger la version enregistrée ?')}
+        description={t(
+          'Le formulaire sera remplacé par la version enregistrée du brouillon. Ce que vous avez saisi ici et qui n’a pas été enregistré sera perdu.',
+        )}
+        cancelLabel={t('Garder ma saisie à l’écran')}
+        confirmLabel={t('Charger la version enregistrée')}
       />
       <UnsavedChangesDialog
         open={guard.status === 'blocked'}

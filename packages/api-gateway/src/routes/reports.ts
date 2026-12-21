@@ -1,13 +1,7 @@
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import type Database from "better-sqlite3";
-import {
-  getPatient,
-  getLatestRiskFactors,
-  isArchived,
-  type PatientRow,
-  type RiskFactorsRow,
-} from "../db/patients.js";
+import { getPatient, isArchived } from "../db/patients.js";
 import {
   createReport,
   countReportsByPatient,
@@ -20,9 +14,9 @@ import {
   updateDraft,
   type ReportWithArteries,
 } from "../db/reports.js";
-import { getSettings, type ClinicSettingsRow } from "../db/settings.js";
 import {
   validateCreateReport,
+  validateInputsDigest,
   validateReportListQuery,
   validateRevision,
 } from "../validation/reports.js";
@@ -30,10 +24,45 @@ import { recordAudit, runAudited } from "../audit/audit.js";
 import { auditEntry, sessionOf } from "../auth/context.js";
 import { PDF_CONTENT_SECURITY_POLICY } from "../security/headers.js";
 import { buildReportPdf, buildReportPdfFilename } from "../pdf/report-pdf.js";
+import {
+  computeInputsDigest,
+  INPUTS_DIGEST_HEADER,
+  pdfContextOf,
+  readPdfInputs,
+  type PdfContext,
+  type PdfInputs,
+} from "../pdf/report-inputs.js";
 
 function parseId(rawId: string): number | undefined {
   const id = Number(rawId);
   return Number.isInteger(id) ? id : undefined;
+}
+
+/**
+ * A draft as the report builder receives it: the report, plus the digest of
+ * everything its PDF would be built from right now (`inputs_digest`, to be
+ * sent back on validation) and the patient / risk-factor / settings values
+ * that digest covers (`pdf_context`, for the validation dialog). Both come
+ * from the same synchronous read, so they describe one state.
+ */
+export interface DraftForBuilder extends ReportWithArteries {
+  inputs_digest: string;
+  pdf_context: PdfContext;
+}
+
+function draftForBuilder(report: ReportWithArteries, inputs: PdfInputs): DraftForBuilder {
+  return {
+    ...report,
+    inputs_digest: computeInputsDigest(report, inputs),
+    pdf_context: pdfContextOf(inputs),
+  };
+}
+
+function readDraftForBuilder(db: Database.Database, report: ReportWithArteries): DraftForBuilder {
+  const inputs = readPdfInputs(db, report.patient_id);
+  // A report cannot outlive its patient (no delete, foreign key).
+  if (!inputs) throw new Error("reports: a draft without its patient");
+  return draftForBuilder(report, inputs);
 }
 
 export function createPatientReportsRouter(db: Database.Database): Router {
@@ -73,7 +102,7 @@ export function createPatientReportsRouter(db: Database.Database): Router {
       }
       throw error;
     }
-    res.status(201).json(report);
+    res.status(201).json(readDraftForBuilder(db, report));
   });
 
   // Bounded on purpose: a patient file that has accumulated years of reports
@@ -111,7 +140,8 @@ export function createPatientReportsRouter(db: Database.Database): Router {
       res.status(404).json({ error: "PATIENT_NOT_FOUND" });
       return;
     }
-    const draft = getDraftForPatient(db, patientId) ?? null;
+    const stored = getDraftForPatient(db, patientId);
+    const draft = stored ? readDraftForBuilder(db, stored) : null;
     recordAudit(
       db,
       auditEntry(req, res, "REPORT_READ", { patientId, reportId: draft?.id ?? null }),
@@ -120,23 +150,6 @@ export function createPatientReportsRouter(db: Database.Database): Router {
   });
 
   return router;
-}
-
-/** Everything one PDF is made from, read in one go. */
-interface PdfInputs {
-  patient: PatientRow;
-  riskFactors: RiskFactorsRow | undefined;
-  settings: ClinicSettingsRow;
-}
-
-function readPdfInputs(db: Database.Database, patientId: number): PdfInputs | undefined {
-  const patient = getPatient(db, patientId);
-  if (!patient) return undefined;
-  return {
-    patient,
-    riskFactors: getLatestRiskFactors(db, patientId),
-    settings: getSettings(db),
-  };
 }
 
 function sendPdf(res: Response, bytes: Uint8Array, filename: string): void {
@@ -154,7 +167,9 @@ function sendPdf(res: Response, bytes: Uint8Array, filename: string): void {
 export function createReportsRouter(db: Database.Database): Router {
   const router = Router();
 
-  // Replaces the content of a draft. A validated report is immutable.
+  // Replaces the content of a draft. A validated report is immutable. The
+  // body names the revision the caller last read: a save from a stale tab or
+  // a second computer is refused instead of silently overwriting a newer one.
   router.put("/:id", (req: Request, res: Response) => {
     const id = parseId(req.params.id as string);
     const existing = id === undefined ? undefined : getReport(db, id);
@@ -176,25 +191,45 @@ export function createReportsRouter(db: Database.Database): Router {
       res.status(400).json({ error: result.error });
       return;
     }
+    const revision = validateRevision(req.body);
+    if (!revision.valid) {
+      res.status(400).json({ error: revision.error });
+      return;
+    }
+    if (revision.data !== existing.revision) {
+      res.status(409).json({ error: "REPORT_CHANGED" });
+      return;
+    }
+    // The revision is compared again by the UPDATE itself (same statement as
+    // the write), so the check above is only the early, cheaper answer.
     const report = runAudited(
       db,
-      () => updateDraft(db, id, result.data),
+      () => updateDraft(db, id, result.data, revision.data),
       (updated) =>
         updated
           ? auditEntry(req, res, "REPORT_UPDATE", { patientId: patient.id, reportId: id })
           : null,
     );
     if (!report) {
-      res.status(409).json({ error: "REPORT_ALREADY_VALIDATED" });
+      const current = getReport(db, id);
+      res.status(409).json({
+        error: current?.status === "draft" ? "REPORT_CHANGED" : "REPORT_ALREADY_VALIDATED",
+      });
       return;
     }
-    res.status(200).json(report);
+    res.status(200).json(readDraftForBuilder(db, report));
   });
 
   // Draft → validated: the doctor's explicit act. The PDF is generated once,
   // here, and stored with the status change in a single transaction — if it
   // cannot be generated nothing changes, and from then on downloads serve
   // those exact bytes.
+  //
+  // The approval is bound to everything the PDF is built from, not only to
+  // the draft: the body names the draft revision AND the inputs digest the
+  // doctor last received (report + patient identity + risk factors + clinic
+  // settings, see pdf/report-inputs.ts). If the secretary renamed the patient
+  // or the letterhead changed since, the digests differ and nothing is issued.
   router.post("/:id/validate", async (req: Request, res: Response) => {
     const id = parseId(req.params.id as string);
     const report = id === undefined ? undefined : getReport(db, id);
@@ -216,7 +251,17 @@ export function createReportsRouter(db: Database.Database): Router {
       res.status(400).json({ error: revision.error });
       return;
     }
-    if (revision.data !== report.revision) {
+    const digest = validateInputsDigest(req.body);
+    if (!digest.valid) {
+      res.status(400).json({ error: digest.error });
+      return;
+    }
+    // Before anything is generated: the state read above (one synchronous
+    // read, nothing can interleave) must be the one the doctor approved.
+    if (
+      revision.data !== report.revision ||
+      digest.data !== computeInputsDigest(report, inputs)
+    ) {
       res.status(409).json({ error: "REPORT_CHANGED" });
       return;
     }
@@ -233,12 +278,18 @@ export function createReportsRouter(db: Database.Database): Router {
 
     // Generating the PDF is asynchronous, so other requests may have run in
     // between. Everything it was built from is re-read inside the transaction;
-    // if any of it moved, nothing is written and the doctor is asked to look again.
+    // if any of it moved, nothing is written and the doctor is asked to look
+    // again. Two checks: the approved digest must still be the current one,
+    // and the rows must be the very ones the PDF was generated from (which
+    // also catches what the digest leaves out, e.g. the patient being archived).
     const validated = runAudited(
       db,
       () => {
         const now = readPdfInputs(db, report.patient_id);
-        if (!now || JSON.stringify(now) !== JSON.stringify(inputs)) return undefined;
+        const reportNow = getReport(db, id);
+        if (!now || !reportNow) return undefined;
+        if (computeInputsDigest(reportNow, now) !== digest.data) return undefined;
+        if (JSON.stringify(now) !== JSON.stringify(inputs)) return undefined;
         return markValidated(db, id, {
           revision: report.revision,
           validatedBy: { userId: user.id, name: user.display_name || user.username },
@@ -309,6 +360,10 @@ export function createReportsRouter(db: Database.Database): Router {
     );
     // Never cached: the next preview must show the next save.
     res.setHeader("Cache-Control", "no-store");
+    // Which state this preview shows — the same value a draft read returns as
+    // `inputs_digest` when nothing changed in between. `report` and `inputs`
+    // were read together, before the first await.
+    res.setHeader(INPUTS_DIGEST_HEADER, computeInputsDigest(report, inputs));
     sendPdf(res, pdf, buildReportPdfFilename(inputs.patient, report, { draft: true }));
   });
 

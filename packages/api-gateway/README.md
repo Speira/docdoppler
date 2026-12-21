@@ -581,6 +581,10 @@ a real password hash unless it tests sign-in (those pass a cheap scrypt cost
 through `createApp(db, { scryptParams })`). `createApp` also accepts `now`
 (clock), `auth` (settings) and `log`.
 
+Report tests: `approvalFor(db, reportId)` in `src/testing/reports.ts` returns
+the `{ revision, inputs_digest }` a validation needs for the report as it
+stands — for tests whose subject is not that check.
+
 TLS tests never use a committed key: `src/security/test-certificate.ts` builds
 a throwaway self-signed ECDSA certificate in memory (hand-written DER, since
 `node:crypto` signs but cannot build a certificate; no `openssl` binary
@@ -792,6 +796,46 @@ independent of the patient's `exam_date`.
   changing risk factors or the clinic settings never alters a validated
   report's PDF. `src/routes/report-lifecycle.test.ts` proves it by comparing
   SHA-256 before and after such edits.
+- **Two people, two computers: nothing is overwritten or approved unseen**
+  (since 2026-12-21, security review).
+  - *Saving* is optimistic-concurrency controlled: `PUT /api/reports/:id` must
+    name the `revision` it started from and the `UPDATE` itself carries
+    `AND revision = ?`. A stale tab or second computer gets `409
+    REPORT_CHANGED` and nothing is written.
+  - *Validating* is bound to **everything the PDF is built from**, not only to
+    the draft. Every draft response carries `inputs_digest` — sha256 over a
+    canonical serialisation of the printed inputs — and validation must send it
+    back. It is recomputed before the PDF is generated and again inside the
+    validation transaction; any difference is `409 REPORT_CHANGED` with nothing
+    generated or stored. So a patient renamed, a risk-factor entry added or a
+    letterhead changed by someone else between the doctor's last look and the
+    click on "Valider" can no longer end up in an issued document unseen.
+  - **What the digest covers** (`src/pdf/report-inputs.ts`, the only place to
+    change it): the report's `revision` and printed columns (`id`,
+    `doctor_name`, `exam_date`, `correspondant_dossier`, `indication`, the four
+    TSA numbers, the three findings texts, `aorte_diametre`, `aorte_band`,
+    `mi_ips_droit`/`gauche`, `conclusion`, and `vsm`/`spectre`/`flux` of each
+    artery); the patient's `last_name`, `first_name`, `dob`, `sex`; the eight
+    risk-factor flags of the latest entry; the settings `doctor_name`,
+    `professional_membership`, `rpps_number`, `adeli_number`, `address`,
+    `mindray_service_date`, `mindray_characteristics`, `print_reference_notes`.
+    Normalised as the PDF treats them (null = "", no risk-factor entry = no
+    flag ticked, machine description trimmed). **Not covered, on purpose**:
+    ids and timestamps of the patient / risk-factor / settings rows, and
+    `propose_aorte_band` / `propose_flux` — those two only affect what a draft
+    *save* stores, which the revision already covers. A change the document
+    does not show never refuses a validation.
+  - **Keeping the list honest.** `buildReportPdf` is typed with `Pick<>`s of
+    those lists, so reading an unlisted column does not compile. And
+    `src/pdf/report-inputs.test.ts` takes real rows from a database, changes
+    every column in turn, renders the PDF and compares: text changed ⇒ digest
+    must change (and, for patient / risk factors / settings, the reverse); a
+    recording `Proxy` separately checks the generator reads only listed
+    properties.
+  - `pdf_context` (same responses) is the patient / risk-factor / settings part
+    of what was digested, as plain values, for the validation dialog — read in
+    the same instant as the digest, so the dialog cannot show one state and
+    approve another.
 - **There is no correction ("rectificatif") workflow yet.** A wrong validated
   report can only be followed by a new report. Not built on purpose; it would
   fit as a new draft that references the report it amends.
@@ -924,6 +968,10 @@ when one of those three values is missing, zero, negative or not finite.
   +1 at each save), `mi_ips_droit_source`, `mi_ips_gauche_source`,
   `aorte_band`, `aorte_band_source`. `arteres` is the sparse
   `{ [side]: { [artery]: { vsm, spectre, flux, flux_source } } }`.
+  A draft also carries `inputs_digest` (64 hex characters) and `pdf_context`
+  (`{ patient: { last_name, first_name, dob, sex }, risk_factors: { <key>: 0|1 }, settings: { doctor_name, professional_membership, rpps_number, adeli_number, address, mindray_service_date, mindray_characteristics, print_reference_notes } }`)
+  — see "Lifecycle" above. Same on the draft read and on `PUT`; a validated
+  report has neither.
 - `404` → `PATIENT_NOT_FOUND`
 - `409` → `PATIENT_ARCHIVED` (no new report for an archived patient; restore it first)
 - `409` → `{ "error": "REPORT_DRAFT_EXISTS", "report_id": N }` — the patient already has a draft; reopen that one
@@ -933,7 +981,7 @@ when one of those three values is missing, zero, negative or not finite.
 
 **Doctor only.** The patient's current draft, in full, to reopen it.
 
-- `200` → `{ "draft": <report> }`, or `{ "draft": null }` when there is none
+- `200` → `{ "draft": <report + inputs_digest + pdf_context> }`, or `{ "draft": null }` when there is none
   (not a 404: "no draft" is the normal state). Audited as `REPORT_READ` only
   when a draft was returned.
 - `404` → `PATIENT_NOT_FOUND`
@@ -941,28 +989,39 @@ when one of those three values is missing, zero, negative or not finite.
 ### `PUT /api/reports/:id`
 
 **Doctor only.** Saves the draft again: same body and same validation as the
-`POST` above, a full replace of the report's content. An artery left out of the
-body is emptied (its row is kept blank, since artery rows are never deleted).
+`POST` above **plus `revision`** — the revision the caller last received (from
+the create, the draft read or its previous save). A full replace of the
+report's content. An artery left out of the body is emptied (its row is kept
+blank, since artery rows are never deleted).
 
-- `200` → the updated draft, `revision` incremented
+- `200` → the updated draft, `revision` incremented, with its new
+  `inputs_digest` and `pdf_context`
 - `404` → `REPORT_NOT_FOUND`
-- `409` → `PATIENT_ARCHIVED` | `REPORT_ALREADY_VALIDATED`
-- `400` → as for `POST`
+- `409` → `PATIENT_ARCHIVED` | `REPORT_ALREADY_VALIDATED` | `REPORT_CHANGED`
+  (the draft is still a draft but at another revision: it was saved from
+  another tab or computer. Nothing is written; the client keeps what was typed
+  and offers to load the stored version)
+- `400` → as for `POST`, then `REPORT_REVISION_REQUIRED` (missing or not a
+  positive integer)
 
 ### `POST /api/reports/:id/validate`
 
-**Doctor only.** Body: `{ "revision": N }` — the revision the doctor was shown.
-Validation is refused if the draft has been saved since, so what is validated
-is exactly what was on screen.
+**Doctor only.** Body: `{ "revision": N, "inputs_digest": "<64 hex>" }` — the
+revision and the digest the doctor's screen last received with the draft.
+Validation is refused if the draft has been saved since **or if the patient's
+identity, the latest risk-factor entry or the printed clinic settings changed
+since**, so what is issued is exactly what the doctor was shown.
 
 - `200` → the report, now `status: "validated"` with `validated_at`,
   `validated_by_user_id`, `validated_by_name`
-- `400` → `REPORT_REVISION_REQUIRED` (missing or not a positive integer)
+- `400` → `REPORT_REVISION_REQUIRED` (missing or not a positive integer) |
+  `REPORT_INPUTS_DIGEST_REQUIRED` (missing or not 64 lowercase hex characters)
 - `404` → `REPORT_NOT_FOUND`
 - `409` → `PATIENT_ARCHIVED` | `REPORT_ALREADY_VALIDATED` | `REPORT_CHANGED`
-  (stale `revision`, or the patient, risk factors, clinic settings or draft
-  changed while the PDF was being generated — reload and validate again;
-  nothing was written)
+  (stale `revision`; or `inputs_digest` is not the digest of the current state
+  — checked before the PDF is generated; or any of it, or the patient's
+  archive state, changed while the PDF was being generated. Read the draft
+  again, look again, validate again; nothing was written)
 - `500` → PDF generation failed; nothing was written, the report is still a draft
 
 ### `GET /api/reports/:id/draft-pdf`
@@ -972,6 +1031,10 @@ the doctor's hands). Renders the draft as it stands, with a red banner in the
 top margin and a diagonal "BROUILLON — non validé" across **every page**, PDF
 title prefixed `BROUILLON — `, filename prefixed `BROUILLON_`,
 `Cache-Control: no-store`. Never stored. Audited as `REPORT_DRAFT_PDF`.
+Response header `X-Report-Inputs-Digest`: the `inputs_digest` of the state this
+preview rendered (equal to the draft read's while nothing changes). The web
+client opens the preview by plain navigation and does not read it; it is there
+for any client that wants to prove which state was previewed.
 
 - `404` → `REPORT_NOT_FOUND`
 - `409` → `REPORT_ALREADY_VALIDATED` (use `/pdf`)

@@ -6,6 +6,7 @@ import { createApp } from "../app.js";
 import { API_POLICIES, ROOT_POLICIES } from "../auth/policy.js";
 import { createConnection } from "../db/index.js";
 import { ensureTestUser, signedIn } from "../testing/auth.js";
+import { approvalFor } from "../testing/reports.js";
 import {
   ANONYMOUS_ACTOR,
   AUDIT_ACTIONS,
@@ -151,9 +152,9 @@ describe("audit entries written by the API", () => {
     await doctor.post(`/api/patients/${patient.id}/risk-factors`).send({ diabetes: true });
     await doctor.get(`/api/patients/${patient.id}/reports`);
     await doctor.get(`/api/patients/${patient.id}/reports/draft`);
-    const saved = await doctor.put(`/api/reports/${report.id}`).send(REPORT);
+    const saved = await doctor.put(`/api/reports/${report.id}`).send({ ...REPORT, revision: report.revision });
     await doctor.get(`/api/reports/${report.id}/draft-pdf`);
-    await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: saved.body.revision });
+    await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: saved.body.revision, inputs_digest: saved.body.inputs_digest });
     await doctor.get(`/api/reports/${report.id}/pdf`);
     await doctor.post(`/api/patients/${patient.id}/archive`);
     await doctor.post(`/api/patients/${patient.id}/restore`);
@@ -204,7 +205,7 @@ describe("audit entries written by the API", () => {
   it("never contains a name, a birth date or clinical text", async () => {
     const { doctor, patient, report } = await patientAndReport();
     await doctor.get(`/api/patients/${patient.id}`);
-    await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision });
+    await doctor.post(`/api/reports/${report.id}/validate`).send(approvalFor(db, report.id));
     await doctor.get(`/api/reports/${report.id}/pdf`);
     await doctor.get("/api/worklist?date=2026-08-13");
     const dump = JSON.stringify(rows());
@@ -276,7 +277,7 @@ describe("audit entries written by the API", () => {
     it("a read fails instead of happening untraced", async () => {
       const { doctor, patient, report } = await patientAndReport();
       // A validated report (its PDF) and, on a second patient, a draft.
-      await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision });
+      await doctor.post(`/api/reports/${report.id}/validate`).send(approvalFor(db, report.id));
       const other = (await doctor.post("/api/patients").send(PATIENT)).body;
       const draft = (await doctor.post(`/api/patients/${other.id}/reports`).send(REPORT)).body;
       breakAudit();
@@ -305,13 +306,13 @@ describe("audit entries written by the API", () => {
       const before = stored();
 
       expect(
-        (await doctor.put(`/api/reports/${report.id}`).send({ ...REPORT, conclusion: "Autre" }))
+        (await doctor.put(`/api/reports/${report.id}`).send({ ...REPORT, conclusion: "Autre", revision: report.revision }))
           .status,
       ).toBe(500);
       expect(stored()).toEqual(before);
 
       expect(
-        (await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision }))
+        (await doctor.post(`/api/reports/${report.id}/validate`).send(approvalFor(db, report.id)))
           .status,
       ).toBe(500);
       expect(stored()).toEqual(before);

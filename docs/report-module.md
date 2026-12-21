@@ -615,6 +615,21 @@ that reports are append-only rows, and that the PDF is rebuilt on each request.
   PDF derived them, marked `computed`.
 - **Unchanged on purpose.** Thresholds, formulas and printed wording, including
   the aorta note/code mismatch at 29–30 mm (roadmap F4, awaiting the doctor).
+- **Concurrency (added later the same day, security review).** Two fixes to
+  the lifecycle above. (1) A draft save must name the `revision` it started
+  from; a stale one is refused (`409 REPORT_CHANGED`) instead of overwriting a
+  newer save, and the builder keeps what the doctor typed until they choose to
+  load the stored version. (2) Validation is bound to everything the PDF
+  prints, not only to the draft: each draft answer carries `inputs_digest`
+  (sha256 over the report at its revision + patient identity + latest
+  risk-factor flags + printed clinic settings) and `pdf_context` (those
+  outside values, shown in the validation dialog); `validate` requires
+  `{ revision, inputs_digest }` and refuses on any difference, before
+  generating anything. After a refusal the doctor must tick an explicit
+  "relu" box in the next dialog. The field lists live in
+  `packages/api-gateway/src/pdf/report-inputs.ts`, enforced by the generator's
+  types and by a render-and-compare test; details in the API README's
+  "Lifecycle" section. PDF layout, wording, thresholds and formulas untouched.
 - **Not built.** An amendment ("rectificatif") to a validated report. It would
   be a new draft carrying `amends_report_id`, validated into its own
   `report_documents` row, leaving the original untouched.

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
 import { signedIn } from "../testing/auth.js";
+import { approvalFor } from "../testing/reports.js";
 import {
   createConnection,
   ensureAuditLogAppendOnly,
@@ -237,7 +238,7 @@ describe("upgrading a database created before the validation step", () => {
       expect((await doctor.get("/api/patients/2/reports/draft")).body.draft.id).toBe(3);
 
       // The doctor validates it; the older draft is then the one that reopens.
-      const validated = await doctor.post("/api/reports/3/validate").send({ revision: 1 });
+      const validated = await doctor.post("/api/reports/3/validate").send(approvalFor(db, 3));
       expect(validated.status).toBe(200);
       expect((await doctor.get("/api/patients/2/reports/draft")).body.draft.id).toBe(2);
       db.close();
@@ -263,10 +264,14 @@ describe("upgrading a database created before the validation step", () => {
           doctor_name: "Dr Test",
           exam_date: "2026-08-13",
           conclusion: "Relu et complété",
+          revision: 1,
         });
         expect(saved.status).toBe(200);
         expect(saved.body.revision).toBe(2);
-        const validated = await doctor.post("/api/reports/1/validate").send({ revision: 2 });
+        const validated = await doctor.post("/api/reports/1/validate").send({
+          revision: 2,
+          inputs_digest: saved.body.inputs_digest,
+        });
         expect(validated.body.status).toBe("validated");
         const pdf = await doctor.get("/api/reports/1/pdf");
         expect(pdf.status).toBe(200);
