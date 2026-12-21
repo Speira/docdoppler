@@ -12,6 +12,7 @@ import {
   readSessionToken,
   setSessionCookie,
 } from "../auth/cookie.js";
+import { LoginQueue, LoginQueueFullError } from "../auth/login-queue.js";
 import {
   DEFAULT_SCRYPT_PARAMS,
   hashPassword,
@@ -31,6 +32,7 @@ import {
 import {
   clearFailedLogins,
   countUsers,
+  getUserById,
   getUserByUsername,
   isLocked,
   normalizeUsername,
@@ -45,6 +47,8 @@ export type AuthRouterDeps = {
   now: () => number;
   /** Cost of the decoy hash computed for unknown user names. */
   scryptParams?: ScryptParams;
+  /** Password check. Replaced only by tests, to act while it is running. */
+  verify?: typeof verifyPassword;
 };
 
 /** Sign-in attempts allowed per client address, whatever the user name. */
@@ -68,6 +72,7 @@ export function createAuthRouter({
   settings,
   now,
   scryptParams = DEFAULT_SCRYPT_PARAMS,
+  verify = verifyPassword,
 }: AuthRouterDeps): Router {
   const router = Router();
   const addressLimiter = new WindowLimiter(
@@ -75,6 +80,7 @@ export function createAuthRouter({
     LOGIN_ATTEMPTS_WINDOW_MS,
   );
   const unknownNames = new FailureTracker(settings.lockoutThreshold, settings.lockoutMs);
+  const attempts = new LoginQueue();
 
   // Verifying against this costs the same as verifying a real account's hash,
   // so the response time does not tell whether a user name exists.
@@ -104,8 +110,7 @@ export function createAuthRouter({
   });
 
   router.post("/login", async (req: Request, res: Response) => {
-    const at = now();
-    const limit = addressLimiter.hit(clientAddressOf(req), at);
+    const limit = addressLimiter.hit(clientAddressOf(req), now());
     if (!limit.allowed) {
       // Not written to the audit log: this refusal is exactly what a flood
       // produces, and the log is append-only.
@@ -127,6 +132,28 @@ export function createAuthRouter({
       return;
     }
     const username = normalizeUsername(rawUsername);
+
+    // One attempt at a time per user name — known or not, so that waiting in
+    // line says nothing about whether the account exists. See login-queue.ts.
+    try {
+      await attempts.run(username, () => attempt(req, res, username, password));
+    } catch (error) {
+      if (!(error instanceof LoginQueueFullError)) throw error;
+      // Nothing was evaluated, so nothing is counted or audited.
+      tooMany(res, 1000);
+    }
+  });
+
+  /** One sign-in attempt, run strictly after the previous one for `username`. */
+  async function attempt(
+    req: Request,
+    res: Response,
+    username: string,
+    password: string,
+  ): Promise<void> {
+    // Read here, not before queueing: the attempts ahead in the line may have
+    // just locked the account.
+    const at = now();
     const user = getUserByUsername(db, username);
 
     // Unknown or disabled: same work, same answers, same lockout as a real
@@ -156,7 +183,7 @@ export function createAuthRouter({
       return;
     }
 
-    if (!(await verifyPassword(password, user.password_hash))) {
+    if (!(await verify(password, user.password_hash))) {
       db.transaction(() => {
         const locked = registerFailedLogin(
           db,
@@ -172,21 +199,55 @@ export function createAuthRouter({
       return;
     }
 
-    const token = db.transaction(() => {
+    // The password matched the hash read *before* scrypt ran. The queue keeps
+    // other sign-ins of this process out of that gap, but not the `users` CLI
+    // (another process: passwd, disable) — so the account is read again, in
+    // the same transaction that opens the session, and the session is refused
+    // unless it is still the account that was verified.
+    type Outcome =
+      | { kind: "session"; token: string; at: number }
+      | { kind: "refused" }
+      | { kind: "locked"; retryAfterMs: number };
+    const outcome = db.transaction((): Outcome => {
+      const when = now();
+      const current = getUserById(db, user.id);
+      if (
+        !current ||
+        current.disabled === 1 ||
+        current.password_hash !== user.password_hash
+      ) {
+        // Not counted as a failed guess: the account changed, the caller did
+        // not guess wrong against its current password.
+        auditLogin(req, "LOGIN_FAILURE", "failure", actor);
+        return { kind: "refused" };
+      }
+      if (isLocked(current, when)) {
+        auditLogin(req, "LOGIN_FAILURE", "denied", actor);
+        return { kind: "locked", retryAfterMs: (current.locked_until as number) - when };
+      }
       clearFailedLogins(db, user.id);
       // A new token on every sign-in; whatever session this browser held ends.
       const previous = readSessionToken(req, settings);
       if (previous !== undefined) deleteSessionByToken(db, previous);
-      deleteExpiredSessions(db, at, settings);
-      const created = createSession(db, user.id, at);
+      deleteExpiredSessions(db, when, settings);
+      const created = createSession(db, user.id, when);
       auditLogin(req, "LOGIN_SUCCESS", "success", actor);
-      return created;
+      return { kind: "session", token: created, at: when };
     })();
-    setSessionCookie(res, token, settings);
-    const lookup = findSession(db, token, at, settings, { touch: false });
+
+    if (outcome.kind === "refused") {
+      res.status(401).json({ error: "INVALID_CREDENTIALS" });
+      return;
+    }
+    if (outcome.kind === "locked") {
+      tooMany(res, outcome.retryAfterMs);
+      return;
+    }
+    setSessionCookie(res, outcome.token, settings);
+    const lookup = findSession(db, outcome.token, outcome.at, settings, { touch: false });
     if (lookup.state !== "active") throw new Error("session was not created");
     res.status(200).json(sessionBody(lookup.session, settings));
-  });
+  }
 
   router.get("/me", (_req: Request, res: Response) => {
     const session = sessionOf(res) as ActiveSession;

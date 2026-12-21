@@ -1,5 +1,6 @@
 import { redirect } from '@tanstack/react-router'
 
+import { isUnauthenticatedError } from '#/services/api-error'
 import { authService, LoginError } from '#/services/auth-service'
 import type { Role, SessionUser } from '#/services/auth-service'
 import { sessionStore } from './sessionStore'
@@ -61,12 +62,14 @@ export class AuthHelper {
 
   /**
    * Guard of the sign-in screen itself. Arriving here through "Déconnexion"
-   * ends the session; arriving while signed in goes back to the app.
+   * ends the session; arriving while signed in goes back to the app — which
+   * is also what happens when ending the session failed.
    */
   static async enterLogin(): Promise<void> {
     if (sessionStore.consumeSignOutRequest()) {
-      await AuthHelper.signOut()
-      return
+      if (await AuthHelper.signOut()) return
+      // Sign-out failed: the session is still open, so this falls through to
+      // "signed in → back to the app", where the failure dialog is shown.
     }
     const state = await sessionStore.ensure()
     if (state.status === 'authenticated') throw redirect({ to: '/', replace: true })
@@ -80,15 +83,29 @@ export class AuthHelper {
     return info.user
   }
 
-  /** Ends the session on the server; the tab is signed out even if that call fails. */
-  static async signOut(): Promise<void> {
+  /**
+   * Ends the session on the server. The tab is signed out only when the
+   * server confirms that no session is left: it ended it (204), or it had
+   * none any more (`UNAUTHENTICATED` / `SESSION_EXPIRED`).
+   *
+   * Anything else — server unreachable, a 5xx — leaves the server-side session
+   * valid and its cookie in the browser. Showing the sign-in screen then would
+   * be a lie: on a shared computer the next person reloading the page would be
+   * let straight back in. So the session state is kept, the failure is
+   * recorded for `SignOutFailedDialog`, and `false` is returned.
+   */
+  static async signOut(): Promise<boolean> {
+    sessionStore.signOutStarted()
     try {
       await authService.logout()
-    } catch {
-      // Already expired, or the server is unreachable: nothing left to end.
-    } finally {
-      sessionStore.signedOut()
+    } catch (error) {
+      if (!isUnauthenticatedError(error)) {
+        sessionStore.signOutFailed()
+        return false
+      }
     }
+    sessionStore.signedOut()
+    return true
   }
 
   static loadStatus(): Promise<{ setup_required: boolean }> {

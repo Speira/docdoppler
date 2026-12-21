@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthHelper } from './AuthHelper'
 import { sessionStore } from './sessionStore'
+import { ApiError } from '#/services/api-error'
 import { authService, LoginError } from '#/services/auth-service'
 import type { SessionInfo } from '#/services/auth-service'
 import type * as AuthServiceModule from '#/services/auth-service'
@@ -130,6 +131,32 @@ describe('AuthHelper.enterLogin', () => {
     expect(sessionStore.get()).toEqual({ status: 'anonymous' })
   })
 
+  it('does not show the sign-in screen when "Déconnexion" could not reach the server', async () => {
+    sessionStore.signedIn(doctor.user)
+    sessionStore.requestSignOut()
+    vi.mocked(authService.logout).mockRejectedValue(new TypeError('Failed to fetch'))
+    // Still signed in → sent back to the app, where the failure is shown.
+    expect(await redirectOf(() => AuthHelper.enterLogin())).toMatchObject({
+      to: '/',
+      replace: true,
+    })
+    expect(authService.logout).toHaveBeenCalledTimes(1)
+    expect(sessionStore.get()).toEqual({ status: 'authenticated', user: doctor.user })
+    expect(sessionStore.hasSignOutFailed()).toBe(true)
+
+    // The request was consumed: coming back to /login does not retry by itself.
+    expect(await redirectOf(() => AuthHelper.enterLogin())).toMatchObject({ to: '/' })
+    expect(authService.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the sign-in screen when the session had already ended on the server', async () => {
+    sessionStore.signedIn(doctor.user)
+    sessionStore.requestSignOut()
+    vi.mocked(authService.logout).mockRejectedValue(new ApiError('SESSION_EXPIRED'))
+    expect(await redirectOf(() => AuthHelper.enterLogin())).toBeNull()
+    expect(sessionStore.get()).toEqual({ status: 'anonymous' })
+  })
+
   it('forgets a sign-out the user backed out of (stayed on an unsaved form, then moved on)', async () => {
     sessionStore.signedIn(doctor.user)
     sessionStore.requestSignOut()
@@ -168,11 +195,104 @@ describe('AuthHelper.signIn / signOut', () => {
     expect(sessionStore.get().status).toBe('unknown')
   })
 
-  it('signs the tab out even when the server call fails', async () => {
+  it('signs the tab out once the server has ended the session', async () => {
     sessionStore.signedIn(doctor.user)
-    vi.mocked(authService.logout).mockRejectedValue(new Error('network'))
-    await AuthHelper.signOut()
+    vi.mocked(authService.logout).mockResolvedValue(undefined)
+    await expect(AuthHelper.signOut()).resolves.toBe(true)
     expect(sessionStore.get()).toEqual({ status: 'anonymous' })
+    expect(sessionStore.hasSignOutFailed()).toBe(false)
+  })
+
+  it.each(['UNAUTHENTICATED', 'SESSION_EXPIRED'])(
+    'signs the tab out when the server says there is no session left (%s)',
+    async (code) => {
+      sessionStore.signedIn(doctor.user)
+      vi.mocked(authService.logout).mockRejectedValue(new ApiError(code))
+      await expect(AuthHelper.signOut()).resolves.toBe(true)
+      expect(sessionStore.get()).toEqual({ status: 'anonymous' })
+      expect(sessionStore.hasSignOutFailed()).toBe(false)
+    },
+  )
+
+  it.each([
+    ['the server is unreachable', new TypeError('Failed to fetch')],
+    ['the server answers 500', new ApiError('INTERNAL_ERROR')],
+    ['the answer is not understood', new ApiError('UNKNOWN_ERROR')],
+    ['the request is refused', new ApiError('CROSS_ORIGIN_REFUSED')],
+    ['the role is refused', new ApiError('FORBIDDEN')],
+  ])('keeps the session and reports the failure when %s', async (_case, error) => {
+    sessionStore.signedIn(doctor.user)
+    vi.mocked(authService.logout).mockRejectedValue(error)
+    await expect(AuthHelper.signOut()).resolves.toBe(false)
+    // Still signed in: the server-side session and its cookie are still valid.
+    expect(sessionStore.get()).toEqual({ status: 'authenticated', user: doctor.user })
+    expect(sessionStore.hasSignOutFailed()).toBe(true)
+  })
+
+  it('a retry that succeeds signs out and clears the failure', async () => {
+    sessionStore.signedIn(doctor.user)
+    vi.mocked(authService.logout).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await AuthHelper.signOut()
+    expect(sessionStore.hasSignOutFailed()).toBe(true)
+
+    vi.mocked(authService.logout).mockResolvedValueOnce(undefined)
+    await expect(AuthHelper.signOut()).resolves.toBe(true)
+    expect(authService.logout).toHaveBeenCalledTimes(2)
+    expect(sessionStore.get()).toEqual({ status: 'anonymous' })
+    expect(sessionStore.hasSignOutFailed()).toBe(false)
+  })
+
+  it('hides the failure while a retry is in flight, and shows it again if that fails too', async () => {
+    sessionStore.signedIn(doctor.user)
+    vi.mocked(authService.logout).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await AuthHelper.signOut()
+
+    let fail!: (error: unknown) => void
+    vi.mocked(authService.logout).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        fail = reject
+      }),
+    )
+    const retry = AuthHelper.signOut()
+    expect(sessionStore.hasSignOutFailed()).toBe(false)
+    expect(sessionStore.get().status).toBe('authenticated')
+    fail(new ApiError('INTERNAL_ERROR'))
+    await expect(retry).resolves.toBe(false)
+    expect(sessionStore.hasSignOutFailed()).toBe(true)
+    expect(sessionStore.get().status).toBe('authenticated')
+  })
+
+  it('"Rester connecté" closes the notice without touching the session', async () => {
+    sessionStore.signedIn(doctor.user)
+    vi.mocked(authService.logout).mockRejectedValue(new TypeError('Failed to fetch'))
+    await AuthHelper.signOut()
+    sessionStore.dismissSignOutFailure()
+    expect(sessionStore.hasSignOutFailed()).toBe(false)
+    expect(sessionStore.get()).toEqual({ status: 'authenticated', user: doctor.user })
+  })
+
+  it('tells subscribers about a failed sign-out, and drops it when the session changes', async () => {
+    sessionStore.signedIn(doctor.user)
+    const listener = vi.fn()
+    const unsubscribe = sessionStore.subscribe(listener)
+    vi.mocked(authService.logout).mockRejectedValue(new TypeError('Failed to fetch'))
+    await AuthHelper.signOut()
+    expect(listener).toHaveBeenCalled()
+    expect(sessionStore.hasSignOutFailed()).toBe(true)
+
+    // The session then ends by itself: the re-sign-in dialog takes over.
+    sessionStore.expired()
+    expect(sessionStore.hasSignOutFailed()).toBe(false)
+    unsubscribe()
+  })
+
+  it('has nothing to report when there was no open session to begin with', async () => {
+    vi.mocked(authService.getSession).mockResolvedValue(null)
+    await sessionStore.ensure()
+    vi.mocked(authService.logout).mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(AuthHelper.signOut()).resolves.toBe(false)
+    expect(sessionStore.get()).toEqual({ status: 'anonymous' })
+    expect(sessionStore.hasSignOutFailed()).toBe(false)
   })
 })
 

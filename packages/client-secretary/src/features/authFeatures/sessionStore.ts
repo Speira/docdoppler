@@ -12,11 +12,26 @@ const UNKNOWN: SessionState = { status: 'unknown' }
 let state: SessionState = UNKNOWN
 let pending: Promise<SessionState> | null = null
 let signOutRequested = false
+// Kept beside the session state rather than in it: a failed sign-out changes
+// nothing about who is signed in — that is the whole point.
+let signOutFailure = false
 const listeners = new Set<() => void>()
 
+function notify(): void {
+  for (const listener of listeners) listener()
+}
+
+/** Any change of session state also closes a "sign-out failed" notice. */
 function set(next: SessionState): void {
   state = next
-  for (const listener of listeners) listener()
+  signOutFailure = false
+  notify()
+}
+
+function setSignOutFailure(next: boolean): void {
+  if (signOutFailure === next) return
+  signOutFailure = next
+  notify()
 }
 
 export const sessionStore = {
@@ -79,6 +94,25 @@ export const sessionStore = {
     const requested = signOutRequested
     signOutRequested = false
     return requested
+  },
+
+  // "Déconnexion" was asked but the server could not be told (unreachable,
+  // 5xx): the session is still open, server-side and in this browser. The
+  // state above is left as it is; `SignOutFailedDialog` says so and offers to
+  // retry.
+  hasSignOutFailed: (): boolean => signOutFailure,
+  /** What the prerendered shell (and hydration) sees. */
+  getServerSignOutFailed: (): boolean => false,
+  signOutStarted(): void {
+    setSignOutFailure(false)
+  },
+  signOutFailed(): void {
+    // Only a session that is still shown as open needs the warning.
+    if (state.status === 'authenticated') setSignOutFailure(true)
+  },
+  /** "Rester connecté": the user chose to carry on with the open session. */
+  dismissSignOutFailure(): void {
+    setSignOutFailure(false)
   },
 
   /** Tests only. */

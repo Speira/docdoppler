@@ -14,6 +14,7 @@ import {
   setSession,
 } from "./context.js";
 import { clearSessionCookie, readSessionToken } from "./cookie.js";
+import { BROWSER_HEADERS, isLocalHostHeader } from "./local-host.js";
 import { findPolicy, roleMayAccess, subjectId, type RoutePolicy } from "./policy.js";
 
 export type GateDeps = {
@@ -147,10 +148,21 @@ export function createAccessGate(
 
 /**
  * Gate for the unprefixed, credential-less routes used by the DICOM bridge:
- * served only to a connection opened from this machine. A request carrying a
- * reverse-proxy header is refused too — behind a proxy on this machine every
- * request would look local, and that must fail closed rather than open the
- * worklist to the whole LAN.
+ * served only to a non-browser process on this machine. All of these must
+ * hold, anything else answers 403:
+ *
+ * - the connection was opened from this machine (TCP peer address);
+ * - no reverse-proxy header — behind a proxy on this machine every request
+ *   would look local, and that must fail closed rather than open the worklist
+ *   to the whole LAN;
+ * - the `Host` header names this machine by `localhost` or by address — a
+ *   page that reached this server through DNS rebinding carries its own host
+ *   name there (see local-host.ts);
+ * - no `Origin` / `Sec-Fetch-*` header — the caller is not a browser.
+ *
+ * A request without any `Host` header is let through to the other checks: no
+ * browser can send one (so it is not a rebinding vector), and Node itself
+ * answers 400 to an HTTP/1.1 request that lacks it.
  */
 export function createLocalMachineGate(
   { db, now }: GateDeps,
@@ -170,7 +182,10 @@ export function createLocalMachineGate(
     setRoutePattern(res, policy.path);
 
     const proxied = PROXY_HEADERS.some((header) => req.headers[header] !== undefined);
-    if (proxied || !isOwnAddress(req.socket.remoteAddress)) {
+    const fromBrowser = BROWSER_HEADERS.some((header) => req.headers[header] !== undefined);
+    const host = req.headers.host;
+    const foreignHost = host !== undefined && !isLocalHostHeader(host);
+    if (proxied || fromBrowser || foreignHost || !isOwnAddress(req.socket.remoteAddress)) {
       const address = clientAddressOf(req);
       if (deniedLog.hit(address, now()).allowed) {
         recordAudit(db, auditEntry(req, res, "ACCESS_DENIED", {}, "denied"));

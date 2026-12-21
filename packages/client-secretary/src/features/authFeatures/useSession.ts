@@ -16,3 +16,12 @@ export function useSession(): SessionState {
 export function useCan(permission: Permission): boolean {
   return sessionCan(useSession(), permission)
 }
+
+/** True after a "Déconnexion" that did not reach the server — the session is still open. */
+export function useSignOutFailed(): boolean {
+  return useSyncExternalStore(
+    sessionStore.subscribe,
+    sessionStore.hasSignOutFailed,
+    sessionStore.getServerSignOutFailed,
+  )
+}

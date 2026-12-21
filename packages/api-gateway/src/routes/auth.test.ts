@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import supertest from "supertest";
+import express from "express";
 import type Database from "better-sqlite3";
 import type { Express } from "express";
 import { createApp } from "../app.js";
+import { hashPassword, verifyPassword } from "../auth/passwords.js";
+import { DEFAULT_AUTH_SETTINGS } from "../config.js";
 import { hashToken } from "../db/sessions.js";
 import { createConnection } from "../db/index.js";
-import { setDisabled } from "../db/users.js";
+import { setDisabled, setPasswordHash, type UserRow } from "../db/users.js";
 import {
   createUserWithPassword,
   TEST_PASSWORD,
   TEST_SCRYPT_PARAMS,
 } from "../testing/auth.js";
-import { LOGIN_ATTEMPTS_PER_ADDRESS } from "./auth.js";
+import { createAuthRouter, LOGIN_ATTEMPTS_PER_ADDRESS } from "./auth.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -253,6 +256,37 @@ describe("authentication", () => {
       expect(locked.headers["retry-after"]).toBe("60");
     });
 
+    it("evaluates no more than the threshold of parallel guesses", async () => {
+      // Fewer than the per-address limit, more than the lockout threshold.
+      const guesses = 12;
+      const responses = await Promise.all(
+        Array.from({ length: guesses }, (_, index) => login("dr.martin", `wrong-${index}`)),
+      );
+      const statuses = responses.map((response) => response.status).sort();
+      expect(statuses).toEqual([...Array(5).fill(401), ...Array(guesses - 5).fill(429)]);
+
+      // Exactly five were checked against the password; the rest met the lock.
+      const outcomes = audit().map((row) => `${row.action}/${row.outcome}`);
+      expect(outcomes.filter((entry) => entry === "LOGIN_FAILURE/failure")).toHaveLength(5);
+      expect(outcomes.filter((entry) => entry === "ACCOUNT_LOCKED/success")).toHaveLength(1);
+      expect(outcomes.filter((entry) => entry === "LOGIN_FAILURE/denied")).toHaveLength(guesses - 5);
+      expect(outcomes.indexOf("ACCOUNT_LOCKED/success")).toBe(5);
+
+      const row = db
+        .prepare("SELECT failed_logins, locked_until FROM users WHERE username = 'dr.martin'")
+        .get() as { failed_logins: number; locked_until: number | null };
+      expect(row).toEqual({ failed_logins: 0, locked_until: clock + 15 * MINUTE });
+      expect(db.prepare("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 });
+    });
+
+    it("bounds parallel guesses on an unknown user name the same way", async () => {
+      const responses = await Promise.all(
+        Array.from({ length: 12 }, (_, index) => login("nobody", `wrong-${index}`)),
+      );
+      const statuses = responses.map((response) => response.status).sort();
+      expect(statuses).toEqual([...Array(5).fill(401), ...Array(7).fill(429)]);
+    });
+
     it("limits sign-in attempts per client address, whatever the user name", async () => {
       for (let attempt = 0; attempt < LOGIN_ATTEMPTS_PER_ADDRESS; attempt++) {
         await login(`someone-${attempt}`, "wrong-password");
@@ -264,6 +298,123 @@ describe("authentication", () => {
 
       clock += 5 * MINUTE + 1;
       expect((await login("dr.martin")).status).toBe(200);
+    });
+  });
+
+  describe("account changed while the password was being verified", () => {
+    // The real router behind a JSON parser, with a password check that lets
+    // the test act at the exact moment scrypt would be running.
+    let duringVerify: () => void;
+    let evaluations: number;
+    let direct: Express;
+
+    const directLogin = (username: string, password: string = TEST_PASSWORD) =>
+      supertest(direct).post("/login").send({ username, password });
+
+    const martin = () =>
+      db.prepare("SELECT * FROM users WHERE username = 'dr.martin'").get() as UserRow;
+    const sessionCount = () =>
+      (db.prepare("SELECT COUNT(*) AS n FROM sessions").get() as { n: number }).n;
+
+    beforeEach(() => {
+      duringVerify = () => {};
+      evaluations = 0;
+      direct = express();
+      direct.use(express.json());
+      direct.use(
+        createAuthRouter({
+          db,
+          settings: DEFAULT_AUTH_SETTINGS,
+          now: () => clock,
+          scryptParams: TEST_SCRYPT_PARAMS,
+          verify: async (password, stored) => {
+            evaluations += 1;
+            const matches = await verifyPassword(password, stored);
+            duringVerify();
+            return matches;
+          },
+        }),
+      );
+    });
+
+    it("opens a session when nothing changed", async () => {
+      const response = await directLogin("dr.martin");
+      expect(response.status).toBe(200);
+      expect(sessionCount()).toBe(1);
+    });
+
+    it("refuses the right password when the account was disabled meanwhile", async () => {
+      duringVerify = () => setDisabled(db, martin().id, true);
+      const response = await directLogin("dr.martin");
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: "INVALID_CREDENTIALS" });
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(sessionCount()).toBe(0);
+      expect(audit().map((row) => `${row.action}/${row.outcome}`)).toEqual([
+        "LOGIN_FAILURE/failure",
+      ]);
+    });
+
+    it("refuses the old password when it was changed meanwhile", async () => {
+      const replacement = await hashPassword("un-nouveau-mot-de-passe", TEST_SCRYPT_PARAMS);
+      duringVerify = () => setPasswordHash(db, martin().id, replacement);
+      const response = await directLogin("dr.martin");
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: "INVALID_CREDENTIALS" });
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(sessionCount()).toBe(0);
+      // The caller did not guess wrong against the current password.
+      expect(martin().failed_logins).toBe(0);
+
+      duringVerify = () => {};
+      expect((await directLogin("dr.martin", "un-nouveau-mot-de-passe")).status).toBe(200);
+    });
+
+    it("refuses the right password when the account was locked meanwhile", async () => {
+      duringVerify = () => {
+        db.prepare("UPDATE users SET locked_until = ? WHERE username = 'dr.martin'").run(
+          clock + 10 * MINUTE,
+        );
+      };
+      const response = await directLogin("dr.martin");
+      expect(response.status).toBe(429);
+      expect(response.body).toEqual({ error: "TOO_MANY_ATTEMPTS" });
+      expect(response.headers["retry-after"]).toBe("600");
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(sessionCount()).toBe(0);
+      // The lock set by the other process is left as it is.
+      expect(martin().locked_until).toBe(clock + 10 * MINUTE);
+      expect(audit().map((row) => `${row.action}/${row.outcome}`)).toEqual([
+        "LOGIN_FAILURE/denied",
+      ]);
+    });
+
+    it("checks at most the threshold of parallel guesses against the real hash", async () => {
+      const responses = await Promise.all(
+        Array.from({ length: 12 }, (_, index) => directLogin("dr.martin", `wrong-${index}`)),
+      );
+      expect(evaluations).toBe(5);
+      expect(responses.filter((response) => response.status === 401)).toHaveLength(5);
+      expect(responses.filter((response) => response.status === 429)).toHaveLength(7);
+    });
+
+    it("gives no session to the right password sent among parallel wrong ones once locked", async () => {
+      // The right password is one of 12 parallel attempts, in no known order.
+      // Either it was evaluated before the fifth failure (a session, and the
+      // counter restarts) or the account was locked first (no session) — but
+      // never a session for an attempt that started after the lock.
+      const responses = await Promise.all([
+        ...Array.from({ length: 11 }, (_, index) => directLogin("dr.martin", `wrong-${index}`)),
+        directLogin("dr.martin"),
+      ]);
+      const opened = responses.filter((response) => response.status === 200).length;
+      expect(sessionCount()).toBe(opened);
+      expect(opened).toBeLessThanOrEqual(1);
+      const order = audit().map((row) => `${row.action}/${row.outcome}`);
+      const lockedAt = order.indexOf("ACCOUNT_LOCKED/success");
+      expect(lockedAt).toBeGreaterThan(-1);
+      expect(order.slice(lockedAt + 1)).not.toContain("LOGIN_SUCCESS/success");
+      expect(order.slice(lockedAt + 1)).not.toContain("LOGIN_FAILURE/failure");
     });
   });
 
