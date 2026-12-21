@@ -2,6 +2,8 @@ import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import logoXs from '#/assets/logo-xs.png'
+import { SessionMenu } from '#/features/authFeatures/SessionMenu'
+import { useSession } from '#/features/authFeatures/useSession'
 
 const NAV_ITEMS = [
   { to: '/', label: 'Accueil' },
@@ -11,6 +13,10 @@ const NAV_ITEMS = [
 
 export function SiteHeader() {
   const { t } = useTranslation()
+  // No navigation before sign-in: the links would only bounce to the sign-in
+  // screen. `expired` keeps them — the page underneath is still the app.
+  const session = useSession()
+  const signedIn = session.status === 'authenticated' || session.status === 'expired'
 
   return (
     <header
@@ -24,19 +30,24 @@ export function SiteHeader() {
             {t('DocDoppler')}
           </span>
         </Link>
-        <nav className="flex items-center gap-6">
-          {NAV_ITEMS.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              className="nav-link text-sm font-medium"
-              activeOptions={{ exact: item.to === '/' }}
-              activeProps={{ className: 'is-active' }}
-            >
-              {t(item.label)}
-            </Link>
-          ))}
-        </nav>
+        {signedIn && (
+          <div className="flex items-center gap-6">
+            <nav className="flex items-center gap-6">
+              {NAV_ITEMS.map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className="nav-link text-sm font-medium"
+                  activeOptions={{ exact: item.to === '/' }}
+                  activeProps={{ className: 'is-active' }}
+                >
+                  {t(item.label)}
+                </Link>
+              ))}
+            </nav>
+            <SessionMenu />
+          </div>
+        )}
       </div>
     </header>
   )

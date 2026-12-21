@@ -5,7 +5,7 @@ import { HomeHelper } from '#/features/homeFeatures/HomeHelper'
 import { RouteError } from '#/components/route-error'
 import { i18next } from '#/lib/i18n'
 
-export const Route = createFileRoute('/')({
+export const Route = createFileRoute('/_app/')({
   loader: () => ({ stats: HomeHelper.loadStats() }),
   head: () => ({
     meta: [

@@ -6,7 +6,7 @@ import { PatientNotFound } from '#/features/patientFeatures/PatientNotFound'
 import { RouteError } from '#/components/route-error'
 import { i18next } from '#/lib/i18n'
 
-export const Route = createFileRoute('/patients/$patientId')({
+export const Route = createFileRoute('/_app/patients/$patientId')({
   loader: ({ params }) => {
     // A path param is always a raw string, so it is validated before the API
     // ever sees it; an unparseable id is a dead URL, not a failed request.

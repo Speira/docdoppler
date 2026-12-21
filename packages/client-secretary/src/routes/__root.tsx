@@ -7,6 +7,7 @@ import favicon from '#/assets/favicon.ico?url'
 import { SiteFooter } from '#/components/site-footer'
 import { SiteHeader } from '#/components/site-header'
 import { Toaster } from '#/components/ui/sonner'
+import { SessionWatcher } from '#/features/authFeatures/SessionWatcher'
 import { i18next } from '#/lib/i18n'
 
 export const Route = createRootRoute({
@@ -56,6 +57,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           <SiteFooter />
         </div>
         <Toaster />
+        <SessionWatcher />
         <TanStackDevtools
           config={{
             position: 'bottom-right',

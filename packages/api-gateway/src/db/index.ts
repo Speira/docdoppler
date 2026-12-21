@@ -20,6 +20,7 @@ export function createConnection(dbPath: string): Database.Database {
   // has archived_at) and DROP TABLE takes the table's triggers with it.
   ensureArchivedAtColumn(db);
   ensureNoDeleteTriggers(db);
+  ensureAuditLogAppendOnly(db);
   return db;
 }
 
@@ -61,6 +62,31 @@ export function ensureNoDeleteTriggers(db: Database.Database): void {
       END;
     `);
   }
+}
+
+// The audit log (roadmap B2) is append-only inside SQLite itself: an UPDATE or
+// a DELETE on it aborts, whatever code issues it. The `users`, `sessions` and
+// `audit_log` tables themselves reach an existing database through
+// schema.sql's CREATE TABLE IF NOT EXISTS; only the triggers are added here,
+// with IF NOT EXISTS, so this step is idempotent.
+export function ensureAuditLogAppendOnly(db: Database.Database): void {
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS audit_log_no_update
+    BEFORE UPDATE ON audit_log
+    BEGIN
+      SELECT RAISE(ABORT, 'audit_log: rows are never modified (append-only)');
+    END;
+    CREATE TRIGGER IF NOT EXISTS audit_log_no_delete
+    BEFORE DELETE ON audit_log
+    BEGIN
+      SELECT RAISE(ABORT, 'audit_log: rows are never deleted (append-only)');
+    END;
+    CREATE TRIGGER IF NOT EXISTS users_no_delete
+    BEFORE DELETE ON users
+    BEGIN
+      SELECT RAISE(ABORT, 'users: accounts are disabled, never deleted');
+    END;
+  `);
 }
 
 export function ensureExamDateColumn(db: Database.Database): void {

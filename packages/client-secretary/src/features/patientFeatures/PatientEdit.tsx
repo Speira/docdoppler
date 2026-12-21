@@ -18,6 +18,7 @@ import { PatientListHelper } from './PatientListHelper'
 import { usePatientForm } from './usePatientForm'
 import { usePatientUnsavedGuard } from './usePatientUnsavedGuard'
 import type { LoadedPatient } from './PatientEditHelper'
+import { useCan } from '#/features/authFeatures/useSession'
 import { apiErrorMessage } from '#/services/patient-service'
 import {
   reportApiErrorMessage,
@@ -330,6 +331,8 @@ function ReportHistory({
   // page loads and can still announce the final count.
   const [initialCount] = useState(initialPage.items.length)
 
+  // Only the doctor writes a report; the history itself is open to both roles.
+  const canCreateReport = useCan('report.create')
   const hasMore = PatientEditHelper.hasMoreReports(reports.length, total)
   const showPager = total > initialCount
 
@@ -373,7 +376,7 @@ function ReportHistory({
                 })}
           </p>
         </div>
-        {!archived && (
+        {!archived && canCreateReport && (
           <Button asChild size="sm" variant="secondary">
             <Link
               to="/reports/$patientId"

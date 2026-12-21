@@ -4,6 +4,7 @@ import type Database from "better-sqlite3";
 import type { Express } from "express";
 import { createConnection } from "../db/index.js";
 import { createApp } from "../app.js";
+import { signedIn } from "../testing/auth.js";
 
 describe("GET /worklist", () => {
   let db: Database.Database;
@@ -11,18 +12,18 @@ describe("GET /worklist", () => {
 
   beforeEach(() => {
     db = createConnection(":memory:");
-    app = createApp(db);
+    app = createApp(db, { log: () => {} });
   });
 
   it("returns patients matching the given exam_date", async () => {
-    await supertest(app).post("/api/patients").send({
+    await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
       sex: "M",
       exam_date: "2026-08-12",
     });
-    await supertest(app).post("/api/patients").send({
+    await signedIn(app, db).post("/api/patients").send({
       first_name: "Other",
       last_name: "Day",
       dob: "1990-01-01",
@@ -38,17 +39,17 @@ describe("GET /worklist", () => {
   });
 
   it("sends the latest risk-factors entry as additional_patient_history text", async () => {
-    const created = await supertest(app).post("/api/patients").send({
+    const created = await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
       sex: "M",
       exam_date: "2026-08-12",
     });
-    await supertest(app)
+    await signedIn(app, db)
       .post(`/api/patients/${created.body.id}/risk-factors`)
       .send({ diabetes: true, hypertension: true });
-    await supertest(app)
+    await signedIn(app, db)
       .post(`/api/patients/${created.body.id}/risk-factors`)
       .send({ smoking: true, hypertension: true });
 
@@ -57,7 +58,7 @@ describe("GET /worklist", () => {
   });
 
   it("sends additional_patient_history null when no risk factor is recorded", async () => {
-    await supertest(app).post("/api/patients").send({
+    await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
@@ -70,22 +71,22 @@ describe("GET /worklist", () => {
   });
 
   it("leaves archived patients off the scanner's list until they are restored", async () => {
-    const created = await supertest(app).post("/api/patients").send({
+    const created = await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
       sex: "M",
       exam_date: "2026-08-12",
     });
-    await supertest(app).post(`/api/patients/${created.body.id}/archive`);
+    await signedIn(app, db).post(`/api/patients/${created.body.id}/archive`);
 
     for (const url of ["/worklist?date=2026-08-12", "/api/worklist?date=2026-08-12"]) {
-      const response = await supertest(app).get(url);
+      const response = await signedIn(app, db).get(url);
       expect(response.status).toBe(200);
       expect(response.body).toEqual([]);
     }
 
-    await supertest(app).post(`/api/patients/${created.body.id}/restore`);
+    await signedIn(app, db).post(`/api/patients/${created.body.id}/restore`);
     const restored = await supertest(app).get("/worklist?date=2026-08-12");
     expect(restored.body).toHaveLength(1);
   });
@@ -109,7 +110,7 @@ describe("GET /worklist", () => {
   });
 
   it("answers identically under /api/worklist", async () => {
-    await supertest(app).post("/api/patients").send({
+    await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
@@ -118,7 +119,7 @@ describe("GET /worklist", () => {
     });
 
     const legacy = await supertest(app).get("/worklist?date=2026-08-12");
-    const prefixed = await supertest(app).get("/api/worklist?date=2026-08-12");
+    const prefixed = await signedIn(app, db).get("/api/worklist?date=2026-08-12");
     expect(prefixed.status).toBe(200);
     expect(prefixed.body).toEqual(legacy.body);
     expect(prefixed.body).toHaveLength(1);

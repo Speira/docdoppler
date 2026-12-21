@@ -1,4 +1,4 @@
-import { Save } from 'lucide-react'
+import { Lock, Save } from 'lucide-react'
 import { Suspense, use } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -7,6 +7,7 @@ import { SettingsHelper } from './SettingsHelper'
 import { useSettingsForm } from './useSettingsForm'
 import type { SettingsFormApi } from './useSettingsForm'
 import type { SettingsFormValues } from './types'
+import { useCan } from '#/features/authFeatures/useSession'
 import { settingsApiErrorMessage } from '#/services/settings-service'
 import type { ClinicSettingsRecord } from '#/services/settings-service'
 import { Button } from '#/components/ui/button'
@@ -86,6 +87,9 @@ function SettingsFormView({
 }) {
   const settings = use(settingsPromise)
   const { t } = useTranslation()
+  // Only the doctor edits the clinic identity (the API answers 403 FORBIDDEN
+  // otherwise); the secretary sees the same screen, read-only.
+  const canEdit = useCan('settings.edit')
 
   const form = useSettingsForm(SettingsHelper.defaultValuesFrom(settings), async (values) => {
     try {
@@ -116,68 +120,84 @@ function SettingsFormView({
         onSubmit={async (e) => {
           e.preventDefault()
           e.stopPropagation()
+          if (!canEdit) return
           await form.handleSubmit()
         }}
         className="space-y-6"
       >
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-primary">{t('Identité du médecin')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField form={form} name="doctor_name" label="Nom du médecin" />
-              <TextField
-                form={form}
-                name="professional_membership"
-                label="Appartenance professionnelle"
-              />
-              <TextField form={form} name="rpps_number" label="Numéro RPPS" />
-              <TextField form={form} name="adeli_number" label="Numéro Adeli" />
-            </div>
-            <TextField form={form} name="address" label="Adresse du cabinet" />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-primary">{t('Appareil Mindray')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField
-                form={form}
-                name="mindray_service_date"
-                label="Date de mise en service"
-                type="date"
-              />
-              <TextField
-                form={form}
-                name="mindray_characteristics"
-                label="Caractéristiques de l’appareil"
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        <div className="flex justify-end gap-2">
-          <form.Subscribe
-            selector={(state) =>
-              [state.canSubmit, state.isSubmitting, state.isDirty] as const
-            }
+        {!canEdit && (
+          <p
+            role="note"
+            className="island-shell row-meta flex items-center gap-2 rounded-xl px-4 py-3 text-sm"
           >
-            {([canSubmit, isSubmitting, isDirty]) => (
-              <Button
-                type="submit"
-                disabled={!canSubmit || !isDirty}
-                className="bg-primary text-primary-foreground hover:bg-primary/90"
-              >
-                <Save />
-                {isSubmitting ? t('Enregistrement…') : t('Enregistrer')}
-              </Button>
-            )}
-          </form.Subscribe>
-        </div>
+            <Lock aria-hidden="true" className="h-4 w-4 shrink-0" />
+            {t('Consultation seule : seul le médecin peut modifier les paramètres du cabinet.')}
+          </p>
+        )}
+
+        {/* One disabled fieldset makes every field read-only at once. */}
+        <fieldset disabled={!canEdit} className="m-0 min-w-0 space-y-6 border-0 p-0">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-primary">{t('Identité du médecin')}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField form={form} name="doctor_name" label="Nom du médecin" />
+                <TextField
+                  form={form}
+                  name="professional_membership"
+                  label="Appartenance professionnelle"
+                />
+                <TextField form={form} name="rpps_number" label="Numéro RPPS" />
+                <TextField form={form} name="adeli_number" label="Numéro Adeli" />
+              </div>
+              <TextField form={form} name="address" label="Adresse du cabinet" />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-primary">{t('Appareil Mindray')}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                  form={form}
+                  name="mindray_service_date"
+                  label="Date de mise en service"
+                  type="date"
+                />
+                <TextField
+                  form={form}
+                  name="mindray_characteristics"
+                  label="Caractéristiques de l’appareil"
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </fieldset>
+
+        {canEdit && (
+          <div className="flex justify-end gap-2">
+            <form.Subscribe
+              selector={(state) =>
+                [state.canSubmit, state.isSubmitting, state.isDirty] as const
+              }
+            >
+              {([canSubmit, isSubmitting, isDirty]) => (
+                <Button
+                  type="submit"
+                  disabled={!canSubmit || !isDirty}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90"
+                >
+                  <Save />
+                  {isSubmitting ? t('Enregistrement…') : t('Enregistrer')}
+                </Button>
+              )}
+            </form.Subscribe>
+          </div>
+        )}
       </form>
     </div>
   )

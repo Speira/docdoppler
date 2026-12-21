@@ -1,5 +1,6 @@
-import { apiUrl } from "#/services/api-base"
-import { ApiError } from "./api-error"
+import { apiRequest } from "#/services/api-client"
+import { ApiError, commonApiErrorLabels } from "#/services/api-error"
+import type { CommonApiErrorCode } from "#/services/api-error"
 
 export type Sex = "M" | "F" | "O"
 
@@ -70,6 +71,7 @@ export type ApiErrorCode =
   | "PATIENT_ARCHIVED"
   | "ARCHIVED_FILTER_INVALID"
   | "UNKNOWN_ERROR"
+  | CommonApiErrorCode
 
 export const apiErrorLabels: Record<ApiErrorCode, string> = {
   FIRST_NAME_REQUIRED: "Le prénom est requis.",
@@ -86,6 +88,7 @@ export const apiErrorLabels: Record<ApiErrorCode, string> = {
     "Ce patient est archivé : restaurez-le pour modifier sa fiche.",
   ARCHIVED_FILTER_INVALID: "Le filtre des patients archivés est invalide.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
+  ...commonApiErrorLabels,
 }
 
 export function apiErrorMessage(error: unknown): string {
@@ -94,16 +97,8 @@ export function apiErrorMessage(error: unknown): string {
     : apiErrorLabels.UNKNOWN_ERROR
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  })
-  const body = await response.json().catch(() => undefined)
-  if (!response.ok) {
-    throw new ApiError<ApiErrorCode>(body?.error ?? "UNKNOWN_ERROR")
-  }
-  return body as T
+function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return apiRequest<T, ApiErrorCode>(path, init)
 }
 
 export class PatientService {

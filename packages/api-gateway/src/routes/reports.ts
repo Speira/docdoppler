@@ -12,6 +12,9 @@ import {
   validateCreateReport,
   validateReportListQuery,
 } from "../validation/reports.js";
+import { recordAudit, runAudited } from "../audit/audit.js";
+import { auditEntry } from "../auth/context.js";
+import { PDF_CONTENT_SECURITY_POLICY } from "../security/headers.js";
 import { buildReportPdf, buildReportPdfFilename } from "../pdf/report-pdf.js";
 
 function parseId(rawId: string): number | undefined {
@@ -40,7 +43,13 @@ export function createPatientReportsRouter(db: Database.Database): Router {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.status(201).json(createReport(db, patientId, result.data));
+    const report = runAudited(
+      db,
+      () => createReport(db, patientId, result.data),
+      (created) =>
+        auditEntry(req, res, "REPORT_CREATE", { patientId, reportId: created.id }),
+    );
+    res.status(201).json(report);
   });
 
   // Bounded on purpose: a patient file that has accumulated years of reports
@@ -58,8 +67,11 @@ export function createPatientReportsRouter(db: Database.Database): Router {
       return;
     }
     const { limit, offset } = result.data;
+    const items = listReportSummaries(db, patientId, { limit, offset });
+    // One entry per list call, not one per report.
+    recordAudit(db, auditEntry(req, res, "REPORT_LIST", { patientId }));
     res.status(200).json({
-      items: listReportSummaries(db, patientId, { limit, offset }),
+      items,
       total: countReportsByPatient(db, patientId),
       limit,
       offset,
@@ -88,6 +100,14 @@ export function createReportsRouter(db: Database.Database): Router {
     const settings = getSettings(db);
     const pdfBytes = await buildReportPdf(patient, riskFactors, report, settings);
     const filename = buildReportPdfFilename(patient, report);
+    // Before the first byte leaves: no trace, no PDF.
+    recordAudit(
+      db,
+      auditEntry(req, res, "REPORT_PDF", { patientId: patient.id, reportId: report.id }),
+    );
+    // A browser's built-in PDF viewer needs more than the API's
+    // `default-src 'none'`; framing stays forbidden.
+    res.setHeader("Content-Security-Policy", PDF_CONTENT_SECURITY_POLICY);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",

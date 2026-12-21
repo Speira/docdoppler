@@ -5,7 +5,7 @@ import { PatientEditHelper } from '#/features/patientFeatures/PatientEditHelper'
 import { RouteError } from '#/components/route-error'
 import { i18next } from '#/lib/i18n'
 
-export const Route = createFileRoute('/patients/add')({
+export const Route = createFileRoute('/_app/patients/add')({
   beforeLoad: ({ location }) => {
     // Editing used to live here as `/patients/add?id=N`. Old bookmarks are
     // sent to the real file rather than shown an empty create form, which

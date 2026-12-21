@@ -9,98 +9,114 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as PatientsRouteImport } from './routes/patients'
-import { Route as ReportsRouteImport } from './routes/reports'
-import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as PatientsIndexRouteImport } from './routes/patients.index'
-import { Route as PatientsPatientIdRouteImport } from './routes/patients.$patientId'
-import { Route as PatientsAddRouteImport } from './routes/patients.add'
-import { Route as ReportsIndexRouteImport } from './routes/reports.index'
-import { Route as ReportsPatientIdRouteImport } from './routes/reports.$patientId'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as AppIndexRouteImport } from './routes/_app.index'
+import { Route as AppPatientsRouteImport } from './routes/_app.patients'
+import { Route as AppReportsRouteImport } from './routes/_app.reports'
+import { Route as AppSettingsRouteImport } from './routes/_app.settings'
+import { Route as AppPatientsIndexRouteImport } from './routes/_app.patients.index'
+import { Route as AppPatientsPatientIdRouteImport } from './routes/_app.patients.$patientId'
+import { Route as AppPatientsAddRouteImport } from './routes/_app.patients.add'
+import { Route as AppReportsIndexRouteImport } from './routes/_app.reports.index'
+import { Route as AppReportsPatientIdRouteImport } from './routes/_app.reports.$patientId'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PatientsRoute = PatientsRouteImport.update({
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppIndexRoute = AppIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPatientsRoute = AppPatientsRouteImport.update({
   id: '/patients',
   path: '/patients',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const ReportsRoute = ReportsRouteImport.update({
+const AppReportsRoute = AppReportsRouteImport.update({
   id: '/reports',
   path: '/reports',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const SettingsRoute = SettingsRouteImport.update({
+const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
 } as any)
-const PatientsIndexRoute = PatientsIndexRouteImport.update({
+const AppPatientsIndexRoute = AppPatientsIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => PatientsRoute,
+  getParentRoute: () => AppPatientsRoute,
 } as any)
-const PatientsPatientIdRoute = PatientsPatientIdRouteImport.update({
+const AppPatientsPatientIdRoute = AppPatientsPatientIdRouteImport.update({
   id: '/$patientId',
   path: '/$patientId',
-  getParentRoute: () => PatientsRoute,
+  getParentRoute: () => AppPatientsRoute,
 } as any)
-const PatientsAddRoute = PatientsAddRouteImport.update({
+const AppPatientsAddRoute = AppPatientsAddRouteImport.update({
   id: '/add',
   path: '/add',
-  getParentRoute: () => PatientsRoute,
+  getParentRoute: () => AppPatientsRoute,
 } as any)
-const ReportsIndexRoute = ReportsIndexRouteImport.update({
+const AppReportsIndexRoute = AppReportsIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => ReportsRoute,
+  getParentRoute: () => AppReportsRoute,
 } as any)
-const ReportsPatientIdRoute = ReportsPatientIdRouteImport.update({
+const AppReportsPatientIdRoute = AppReportsPatientIdRouteImport.update({
   id: '/$patientId',
   path: '/$patientId',
-  getParentRoute: () => ReportsRoute,
+  getParentRoute: () => AppReportsRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
-  '/patients': typeof PatientsRouteWithChildren
-  '/reports': typeof ReportsRouteWithChildren
-  '/settings': typeof SettingsRoute
-  '/patients/$patientId': typeof PatientsPatientIdRoute
-  '/patients/add': typeof PatientsAddRoute
-  '/reports/$patientId': typeof ReportsPatientIdRoute
-  '/patients/': typeof PatientsIndexRoute
-  '/reports/': typeof ReportsIndexRoute
+  '/': typeof AppIndexRoute
+  '/login': typeof LoginRoute
+  '/patients': typeof AppPatientsRouteWithChildren
+  '/reports': typeof AppReportsRouteWithChildren
+  '/settings': typeof AppSettingsRoute
+  '/patients/$patientId': typeof AppPatientsPatientIdRoute
+  '/patients/add': typeof AppPatientsAddRoute
+  '/reports/$patientId': typeof AppReportsPatientIdRoute
+  '/patients/': typeof AppPatientsIndexRoute
+  '/reports/': typeof AppReportsIndexRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
-  '/settings': typeof SettingsRoute
-  '/patients/$patientId': typeof PatientsPatientIdRoute
-  '/patients/add': typeof PatientsAddRoute
-  '/reports/$patientId': typeof ReportsPatientIdRoute
-  '/patients': typeof PatientsIndexRoute
-  '/reports': typeof ReportsIndexRoute
+  '/login': typeof LoginRoute
+  '/settings': typeof AppSettingsRoute
+  '/': typeof AppIndexRoute
+  '/patients/$patientId': typeof AppPatientsPatientIdRoute
+  '/patients/add': typeof AppPatientsAddRoute
+  '/reports/$patientId': typeof AppReportsPatientIdRoute
+  '/patients': typeof AppPatientsIndexRoute
+  '/reports': typeof AppReportsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
-  '/patients': typeof PatientsRouteWithChildren
-  '/reports': typeof ReportsRouteWithChildren
-  '/settings': typeof SettingsRoute
-  '/patients/$patientId': typeof PatientsPatientIdRoute
-  '/patients/add': typeof PatientsAddRoute
-  '/reports/$patientId': typeof ReportsPatientIdRoute
-  '/patients/': typeof PatientsIndexRoute
-  '/reports/': typeof ReportsIndexRoute
+  '/_app': typeof AppRouteWithChildren
+  '/login': typeof LoginRoute
+  '/_app/patients': typeof AppPatientsRouteWithChildren
+  '/_app/reports': typeof AppReportsRouteWithChildren
+  '/_app/settings': typeof AppSettingsRoute
+  '/_app/': typeof AppIndexRoute
+  '/_app/patients/$patientId': typeof AppPatientsPatientIdRoute
+  '/_app/patients/add': typeof AppPatientsAddRoute
+  '/_app/reports/$patientId': typeof AppReportsPatientIdRoute
+  '/_app/patients/': typeof AppPatientsIndexRoute
+  '/_app/reports/': typeof AppReportsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/login'
     | '/patients'
     | '/reports'
     | '/settings'
@@ -111,8 +127,9 @@ export interface FileRouteTypes {
     | '/reports/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
+    | '/login'
     | '/settings'
+    | '/'
     | '/patients/$patientId'
     | '/patients/add'
     | '/reports/$patientId'
@@ -120,126 +137,155 @@ export interface FileRouteTypes {
     | '/reports'
   id:
     | '__root__'
-    | '/'
-    | '/patients'
-    | '/reports'
-    | '/settings'
-    | '/patients/$patientId'
-    | '/patients/add'
-    | '/reports/$patientId'
-    | '/patients/'
-    | '/reports/'
+    | '/_app'
+    | '/login'
+    | '/_app/patients'
+    | '/_app/reports'
+    | '/_app/settings'
+    | '/_app/'
+    | '/_app/patients/$patientId'
+    | '/_app/patients/add'
+    | '/_app/reports/$patientId'
+    | '/_app/patients/'
+    | '/_app/reports/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
-  PatientsRoute: typeof PatientsRouteWithChildren
-  ReportsRoute: typeof ReportsRouteWithChildren
-  SettingsRoute: typeof SettingsRoute
+  AppRoute: typeof AppRouteWithChildren
+  LoginRoute: typeof LoginRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
+    '/_app': {
+      id: '/_app'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app/': {
+      id: '/_app/'
       path: '/'
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/patients': {
-      id: '/patients'
+    '/_app/patients': {
+      id: '/_app/patients'
       path: '/patients'
       fullPath: '/patients'
-      preLoaderRoute: typeof PatientsRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppPatientsRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/reports': {
-      id: '/reports'
+    '/_app/reports': {
+      id: '/_app/reports'
       path: '/reports'
       fullPath: '/reports'
-      preLoaderRoute: typeof ReportsRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppReportsRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/settings': {
-      id: '/settings'
+    '/_app/settings': {
+      id: '/_app/settings'
       path: '/settings'
       fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/patients/': {
-      id: '/patients/'
+    '/_app/patients/': {
+      id: '/_app/patients/'
       path: '/'
       fullPath: '/patients/'
-      preLoaderRoute: typeof PatientsIndexRouteImport
-      parentRoute: typeof PatientsRoute
+      preLoaderRoute: typeof AppPatientsIndexRouteImport
+      parentRoute: typeof AppPatientsRoute
     }
-    '/patients/$patientId': {
-      id: '/patients/$patientId'
+    '/_app/patients/$patientId': {
+      id: '/_app/patients/$patientId'
       path: '/$patientId'
       fullPath: '/patients/$patientId'
-      preLoaderRoute: typeof PatientsPatientIdRouteImport
-      parentRoute: typeof PatientsRoute
+      preLoaderRoute: typeof AppPatientsPatientIdRouteImport
+      parentRoute: typeof AppPatientsRoute
     }
-    '/patients/add': {
-      id: '/patients/add'
+    '/_app/patients/add': {
+      id: '/_app/patients/add'
       path: '/add'
       fullPath: '/patients/add'
-      preLoaderRoute: typeof PatientsAddRouteImport
-      parentRoute: typeof PatientsRoute
+      preLoaderRoute: typeof AppPatientsAddRouteImport
+      parentRoute: typeof AppPatientsRoute
     }
-    '/reports/': {
-      id: '/reports/'
+    '/_app/reports/': {
+      id: '/_app/reports/'
       path: '/'
       fullPath: '/reports/'
-      preLoaderRoute: typeof ReportsIndexRouteImport
-      parentRoute: typeof ReportsRoute
+      preLoaderRoute: typeof AppReportsIndexRouteImport
+      parentRoute: typeof AppReportsRoute
     }
-    '/reports/$patientId': {
-      id: '/reports/$patientId'
+    '/_app/reports/$patientId': {
+      id: '/_app/reports/$patientId'
       path: '/$patientId'
       fullPath: '/reports/$patientId'
-      preLoaderRoute: typeof ReportsPatientIdRouteImport
-      parentRoute: typeof ReportsRoute
+      preLoaderRoute: typeof AppReportsPatientIdRouteImport
+      parentRoute: typeof AppReportsRoute
     }
   }
 }
 
-interface PatientsRouteChildren {
-  PatientsPatientIdRoute: typeof PatientsPatientIdRoute
-  PatientsAddRoute: typeof PatientsAddRoute
-  PatientsIndexRoute: typeof PatientsIndexRoute
+interface AppPatientsRouteChildren {
+  AppPatientsPatientIdRoute: typeof AppPatientsPatientIdRoute
+  AppPatientsAddRoute: typeof AppPatientsAddRoute
+  AppPatientsIndexRoute: typeof AppPatientsIndexRoute
 }
 
-const PatientsRouteChildren: PatientsRouteChildren = {
-  PatientsPatientIdRoute: PatientsPatientIdRoute,
-  PatientsAddRoute: PatientsAddRoute,
-  PatientsIndexRoute: PatientsIndexRoute,
+const AppPatientsRouteChildren: AppPatientsRouteChildren = {
+  AppPatientsPatientIdRoute: AppPatientsPatientIdRoute,
+  AppPatientsAddRoute: AppPatientsAddRoute,
+  AppPatientsIndexRoute: AppPatientsIndexRoute,
 }
 
-const PatientsRouteWithChildren = PatientsRoute._addFileChildren(
-  PatientsRouteChildren,
+const AppPatientsRouteWithChildren = AppPatientsRoute._addFileChildren(
+  AppPatientsRouteChildren,
 )
 
-interface ReportsRouteChildren {
-  ReportsPatientIdRoute: typeof ReportsPatientIdRoute
-  ReportsIndexRoute: typeof ReportsIndexRoute
+interface AppReportsRouteChildren {
+  AppReportsPatientIdRoute: typeof AppReportsPatientIdRoute
+  AppReportsIndexRoute: typeof AppReportsIndexRoute
 }
 
-const ReportsRouteChildren: ReportsRouteChildren = {
-  ReportsPatientIdRoute: ReportsPatientIdRoute,
-  ReportsIndexRoute: ReportsIndexRoute,
+const AppReportsRouteChildren: AppReportsRouteChildren = {
+  AppReportsPatientIdRoute: AppReportsPatientIdRoute,
+  AppReportsIndexRoute: AppReportsIndexRoute,
 }
 
-const ReportsRouteWithChildren =
-  ReportsRoute._addFileChildren(ReportsRouteChildren)
+const AppReportsRouteWithChildren = AppReportsRoute._addFileChildren(
+  AppReportsRouteChildren,
+)
+
+interface AppRouteChildren {
+  AppPatientsRoute: typeof AppPatientsRouteWithChildren
+  AppReportsRoute: typeof AppReportsRouteWithChildren
+  AppSettingsRoute: typeof AppSettingsRoute
+  AppIndexRoute: typeof AppIndexRoute
+}
+
+const AppRouteChildren: AppRouteChildren = {
+  AppPatientsRoute: AppPatientsRouteWithChildren,
+  AppReportsRoute: AppReportsRouteWithChildren,
+  AppSettingsRoute: AppSettingsRoute,
+  AppIndexRoute: AppIndexRoute,
+}
+
+const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
-  PatientsRoute: PatientsRouteWithChildren,
-  ReportsRoute: ReportsRouteWithChildren,
-  SettingsRoute: SettingsRoute,
+  AppRoute: AppRouteWithChildren,
+  LoginRoute: LoginRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

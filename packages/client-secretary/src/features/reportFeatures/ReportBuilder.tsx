@@ -22,6 +22,8 @@ import { useReportBuilderForm } from './useReportBuilderForm'
 import { arterySpectreKey, arteryVsmKey } from './types'
 import type { ReportBuilderFormApi } from './useReportBuilderForm'
 import type { ReportBuilderFormValues } from './types'
+import { RestrictedNotice } from '#/features/authFeatures/RestrictedNotice'
+import { useCan } from '#/features/authFeatures/useSession'
 import { reportApiErrorMessage, reportService } from '#/services/report-service'
 import type { PatientWithRiskFactors } from '#/services/patient-service'
 import type { ClinicSettingsRecord } from '#/services/settings-service'
@@ -101,6 +103,21 @@ function ReportBuilderGate({
 }) {
   const patient = use(patientPromise)
   const { t } = useTranslation()
+  const canCreateReport = useCan('report.create')
+
+  // Same idea for a role that may not write reports (the API answers 403
+  // FORBIDDEN): the links here are hidden for the secretary, this covers a
+  // typed or bookmarked URL.
+  if (!canCreateReport) {
+    return (
+      <RestrictedNotice
+        title={t('Rédaction réservée au médecin')}
+        description={t(
+          'Votre profil permet de consulter les comptes rendus existants depuis la fiche du patient, pas d’en rédiger un nouveau.',
+        )}
+      />
+    )
+  }
 
   if (ReportBuilderHelper.isArchived(patient)) {
     return (

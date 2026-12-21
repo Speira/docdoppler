@@ -1,9 +1,9 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import supertest from "supertest";
 import type Database from "better-sqlite3";
 import type { Express } from "express";
 import { createConnection } from "../db/index.js";
 import { createApp } from "../app.js";
+import { signedIn } from "../testing/auth.js";
 
 describe("patient reports routes", () => {
   let db: Database.Database;
@@ -11,11 +11,11 @@ describe("patient reports routes", () => {
 
   beforeEach(() => {
     db = createConnection(":memory:");
-    app = createApp(db);
+    app = createApp(db, { log: () => {} });
   });
 
   async function createTestPatient() {
-    const response = await supertest(app).post("/api/patients").send({
+    const response = await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
@@ -27,19 +27,19 @@ describe("patient reports routes", () => {
   describe("POST /patients/:id/reports", () => {
     it("refuses a new report for an archived patient, then accepts it once restored", async () => {
       const patient = await createTestPatient();
-      await supertest(app).post(`/api/patients/${patient.id}/archive`);
+      await signedIn(app, db).post(`/api/patients/${patient.id}/archive`);
       const payload = { doctor_name: "Dr. Martin", exam_date: "2026-08-13" };
 
-      const refused = await supertest(app)
+      const refused = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send(payload);
       expect(refused.status).toBe(409);
       expect(refused.body).toEqual({ error: "PATIENT_ARCHIVED" });
-      const history = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      const history = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
       expect(history.body.total).toBe(0);
 
-      await supertest(app).post(`/api/patients/${patient.id}/restore`);
-      const accepted = await supertest(app)
+      await signedIn(app, db).post(`/api/patients/${patient.id}/restore`);
+      const accepted = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send(payload);
       expect(accepted.status).toBe(201);
@@ -52,7 +52,7 @@ describe("patient reports routes", () => {
       ["an absurdly large value", 1e12],
     ])("rejects %s as a pressure and stores nothing", async (_label, value) => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr. Martin",
@@ -65,13 +65,13 @@ describe("patient reports routes", () => {
         });
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ error: "PRESSURE_OUT_OF_RANGE" });
-      const history = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      const history = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
       expect(history.body.total).toBe(0);
     });
 
     it("rejects a pressure that JSON turns into Infinity", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .set("Content-Type", "application/json")
         .send(
@@ -84,7 +84,7 @@ describe("patient reports routes", () => {
 
     it("rejects a non-numeric pressure", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr. Martin",
@@ -97,7 +97,7 @@ describe("patient reports routes", () => {
 
     it("computes one side's IPS from that ankle and both arms, without the other ankle", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr. Martin",
@@ -115,7 +115,7 @@ describe("patient reports routes", () => {
 
     it("creates a report with the minimal valid payload", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
       expect(response.status).toBe(201);
@@ -126,7 +126,7 @@ describe("patient reports routes", () => {
 
     it("stores TSA findings and computes IPS from the four pressure inputs", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr. Martin",
@@ -147,7 +147,7 @@ describe("patient reports routes", () => {
     });
 
     it("returns 404 for an unknown patient", async () => {
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post("/api/patients/999/reports")
         .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
       expect(response.status).toBe(404);
@@ -156,7 +156,7 @@ describe("patient reports routes", () => {
 
     it("returns 400 for a missing doctor_name", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ exam_date: "2026-08-13" });
       expect(response.status).toBe(400);
@@ -164,7 +164,7 @@ describe("patient reports routes", () => {
     });
 
     it("returns 404 (not 400) for an unknown patient with an invalid body", async () => {
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post("/api/patients/999/reports")
         .send({});
       expect(response.status).toBe(404);
@@ -173,7 +173,7 @@ describe("patient reports routes", () => {
 
     it("round-trips arteres through the endpoint", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr Martin",
@@ -191,7 +191,7 @@ describe("patient reports routes", () => {
 
     it("rejects an invalid spectre with REPORT_FIELD_INVALID", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app)
+      const response = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr Martin",
@@ -207,7 +207,7 @@ describe("patient reports routes", () => {
     async function addReports(patientId: number, count: number) {
       const ids: number[] = [];
       for (let i = 0; i < count; i += 1) {
-        const response = await supertest(app)
+        const response = await signedIn(app, db)
           .post(`/api/patients/${patientId}/reports`)
           .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
         ids.push(response.body.id);
@@ -217,13 +217,13 @@ describe("patient reports routes", () => {
 
     it("lists a patient's reports newest first", async () => {
       const patient = await createTestPatient();
-      await supertest(app)
+      await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
-      const second = await supertest(app)
+      const second = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ doctor_name: "Dr. Leroy", exam_date: "2026-08-14" });
-      const response = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      const response = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
       expect(response.status).toBe(200);
       expect(response.body.items[0].id).toBe(second.body.id);
       expect(response.body.items).toHaveLength(2);
@@ -232,14 +232,14 @@ describe("patient reports routes", () => {
 
     it("returns an empty page when a patient has no reports", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      const response = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
       expect(response.status).toBe(200);
       expect(response.body).toEqual({ items: [], total: 0, limit: 10, offset: 0 });
     });
 
     it("returns only the slim projection, without artery data", async () => {
       const patient = await createTestPatient();
-      await supertest(app)
+      await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({
           doctor_name: "Dr. Martin",
@@ -250,7 +250,7 @@ describe("patient reports routes", () => {
           },
         });
 
-      const response = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      const response = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
 
       expect(Object.keys(response.body.items[0]).sort()).toEqual([
         "created_at",
@@ -264,7 +264,7 @@ describe("patient reports routes", () => {
       const patient = await createTestPatient();
       await addReports(patient.id, 12);
 
-      const response = await supertest(app).get(`/api/patients/${patient.id}/reports`);
+      const response = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
 
       expect(response.body.items).toHaveLength(10);
       expect(response.body.total).toBe(12);
@@ -276,8 +276,8 @@ describe("patient reports routes", () => {
       const patient = await createTestPatient();
       await addReports(patient.id, 5);
 
-      const all = await supertest(app).get(`/api/patients/${patient.id}/reports`);
-      const page = await supertest(app).get(
+      const all = await signedIn(app, db).get(`/api/patients/${patient.id}/reports`);
+      const page = await signedIn(app, db).get(
         `/api/patients/${patient.id}/reports?limit=2&offset=2`,
       );
 
@@ -292,7 +292,7 @@ describe("patient reports routes", () => {
 
     it("clamps an oversized limit and echoes the one applied", async () => {
       const patient = await createTestPatient();
-      const response = await supertest(app).get(
+      const response = await signedIn(app, db).get(
         `/api/patients/${patient.id}/reports?limit=5000`,
       );
       expect(response.status).toBe(200);
@@ -302,7 +302,7 @@ describe("patient reports routes", () => {
     it("returns 400 for a malformed limit or offset", async () => {
       const patient = await createTestPatient();
       for (const query of ["limit=abc", "limit=0", "limit=-1", "offset=x", "offset=-2"]) {
-        const response = await supertest(app).get(
+        const response = await signedIn(app, db).get(
           `/api/patients/${patient.id}/reports?${query}`,
         );
         expect(response.status).toBe(400);
@@ -311,13 +311,13 @@ describe("patient reports routes", () => {
     });
 
     it("returns 404 for an unknown patient", async () => {
-      const response = await supertest(app).get("/api/patients/999/reports");
+      const response = await signedIn(app, db).get("/api/patients/999/reports");
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
 
     it("returns 404 (not 400) for an unknown patient with a bad query", async () => {
-      const response = await supertest(app).get("/api/patients/999/reports?limit=abc");
+      const response = await signedIn(app, db).get("/api/patients/999/reports?limit=abc");
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: "PATIENT_NOT_FOUND" });
     });
@@ -330,17 +330,17 @@ describe("GET /reports/:id/pdf", () => {
 
   beforeEach(() => {
     db = createConnection(":memory:");
-    app = createApp(db);
+    app = createApp(db, { log: () => {} });
   });
 
   async function createTestReport() {
-    const patientResponse = await supertest(app).post("/api/patients").send({
+    const patientResponse = await signedIn(app, db).post("/api/patients").send({
       first_name: "Jean",
       last_name: "Dupont",
       dob: "1958-03-12",
       sex: "M",
     });
-    const reportResponse = await supertest(app)
+    const reportResponse = await signedIn(app, db)
       .post(`/api/patients/${patientResponse.body.id}/reports`)
       .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
     return reportResponse.body;
@@ -348,7 +348,7 @@ describe("GET /reports/:id/pdf", () => {
 
   it("streams a PDF for an existing report", async () => {
     const report = await createTestReport();
-    const response = await supertest(app).get(`/api/reports/${report.id}/pdf`);
+    const response = await signedIn(app, db).get(`/api/reports/${report.id}/pdf`);
     expect(response.status).toBe(200);
     expect(response.headers["content-type"]).toContain("application/pdf");
     expect(response.body.slice(0, 4).toString()).toBe("%PDF");
@@ -356,7 +356,7 @@ describe("GET /reports/:id/pdf", () => {
 
   it("sets a Content-Disposition header with a descriptive filename", async () => {
     const report = await createTestReport();
-    const response = await supertest(app).get(`/api/reports/${report.id}/pdf`);
+    const response = await signedIn(app, db).get(`/api/reports/${report.id}/pdf`);
     expect(response.headers["content-disposition"]).toBe(
       `inline; filename="Rapport_Echodoppler_DUPONT_Jean_2026-08-13_${report.id}.pdf"; ` +
         `filename*=UTF-8''Rapport_Echodoppler_DUPONT_Jean_2026-08-13_${report.id}.pdf`,
@@ -364,13 +364,13 @@ describe("GET /reports/:id/pdf", () => {
   });
 
   it("returns 404 for an unknown report", async () => {
-    const response = await supertest(app).get("/api/reports/999/pdf");
+    const response = await signedIn(app, db).get("/api/reports/999/pdf");
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ error: "REPORT_NOT_FOUND" });
   });
 
   it("returns 404 for a non-numeric report id", async () => {
-    const response = await supertest(app).get("/api/reports/not-a-number/pdf");
+    const response = await signedIn(app, db).get("/api/reports/not-a-number/pdf");
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ error: "REPORT_NOT_FOUND" });
   });

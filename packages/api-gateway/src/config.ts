@@ -20,6 +20,32 @@ export const DEFAULT_STATIC_DIR = fileURLToPath(
   new URL("../../client-secretary/dist/client", import.meta.url),
 );
 
+/** Sessions and login protection (roadmap B1). Durations in milliseconds. */
+export type AuthSettings = {
+  /**
+   * Adds `Secure` to the session cookie. Must be true as soon as the app is
+   * served over HTTPS; while it is plain HTTP it has to stay false, or the
+   * browser never sends the cookie back and nobody can sign in.
+   */
+  cookieSecure: boolean;
+  /** A session unused for this long is closed. */
+  sessionIdleMs: number;
+  /** A session is closed this long after sign-in, however active. */
+  sessionMaxMs: number;
+  /** Consecutive failed sign-ins before an account is locked. */
+  lockoutThreshold: number;
+  /** How long a locked account stays locked. */
+  lockoutMs: number;
+};
+
+export const DEFAULT_AUTH_SETTINGS: AuthSettings = {
+  cookieSecure: false,
+  sessionIdleMs: 30 * 60_000,
+  sessionMaxMs: 12 * 3_600_000,
+  lockoutThreshold: 5,
+  lockoutMs: 15 * 60_000,
+};
+
 export type ServerConfig = {
   host: string;
   port: number;
@@ -27,6 +53,7 @@ export type ServerConfig = {
   dbPath: string;
   /** Absolute path of the built frontend served alongside the API. */
   staticDir: string;
+  auth: AuthSettings;
 };
 
 export class ConfigError extends Error {
@@ -113,11 +140,81 @@ function parseStaticDir(env: Env): string {
   return path.resolve(staticDir);
 }
 
+function parseBoolean(env: Env, name: string, fallback: boolean): boolean {
+  const raw = read(env, name)?.toLowerCase();
+  if (raw === undefined) return fallback;
+  if (raw === "true" || raw === "1") return true;
+  if (raw === "false" || raw === "0") return false;
+  throw new ConfigError(`${name}="${raw}" is not valid (expected true or false).`);
+}
+
+function parseIntegerInRange(
+  env: Env,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const raw = read(env, name);
+  if (raw === undefined) return fallback;
+  const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new ConfigError(
+      `${name}="${raw}" is not valid (expected an integer from ${min} to ${max}).`,
+    );
+  }
+  return value;
+}
+
+function parseAuth(env: Env): AuthSettings {
+  const defaults = DEFAULT_AUTH_SETTINGS;
+  const idleMinutes = parseIntegerInRange(
+    env,
+    "SESSION_IDLE_MINUTES",
+    defaults.sessionIdleMs / 60_000,
+    1,
+    24 * 60,
+  );
+  const maxHours = parseIntegerInRange(
+    env,
+    "SESSION_MAX_HOURS",
+    defaults.sessionMaxMs / 3_600_000,
+    1,
+    7 * 24,
+  );
+  if (idleMinutes > maxHours * 60) {
+    throw new ConfigError(
+      `SESSION_IDLE_MINUTES=${idleMinutes} is longer than SESSION_MAX_HOURS=${maxHours}.`,
+    );
+  }
+  return {
+    cookieSecure: parseBoolean(env, "SESSION_COOKIE_SECURE", defaults.cookieSecure),
+    sessionIdleMs: idleMinutes * 60_000,
+    sessionMaxMs: maxHours * 3_600_000,
+    lockoutThreshold: parseIntegerInRange(
+      env,
+      "LOGIN_MAX_FAILURES",
+      defaults.lockoutThreshold,
+      1,
+      100,
+    ),
+    lockoutMs:
+      parseIntegerInRange(
+        env,
+        "LOGIN_LOCKOUT_MINUTES",
+        defaults.lockoutMs / 60_000,
+        1,
+        24 * 60,
+      ) * 60_000,
+  };
+}
+
 export function loadConfig(env: Env = process.env): ServerConfig {
   return {
     host: parseHost(env),
     port: parsePort(env),
     dbPath: parseDbPath(env),
     staticDir: parseStaticDir(env),
+    auth: parseAuth(env),
   };
 }

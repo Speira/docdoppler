@@ -1,5 +1,7 @@
 import { apiUrl } from "#/services/api-base"
-import { ApiError } from "./api-error"
+import { apiRequest } from "#/services/api-client"
+import { ApiError, commonApiErrorLabels } from "#/services/api-error"
+import type { CommonApiErrorCode } from "#/services/api-error"
 
 export interface TsaInput {
   imt_droit?: number | null
@@ -97,6 +99,7 @@ export type ReportApiErrorCode =
   | "PATIENT_ARCHIVED"
   | "REPORT_NOT_FOUND"
   | "UNKNOWN_ERROR"
+  | CommonApiErrorCode
 
 export const reportApiErrorLabels: Record<ReportApiErrorCode, string> = {
   DOCTOR_NAME_REQUIRED: "Le nom du médecin est requis.",
@@ -111,6 +114,7 @@ export const reportApiErrorLabels: Record<ReportApiErrorCode, string> = {
     "Ce patient est archivé : restaurez-le pour rédiger un nouveau rapport.",
   REPORT_NOT_FOUND: "Rapport introuvable.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
+  ...commonApiErrorLabels,
 }
 
 export function reportApiErrorMessage(error: unknown): string {
@@ -119,16 +123,8 @@ export function reportApiErrorMessage(error: unknown): string {
     : reportApiErrorLabels.UNKNOWN_ERROR
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  })
-  const body = await response.json().catch(() => undefined)
-  if (!response.ok) {
-    throw new ApiError<ReportApiErrorCode>(body?.error ?? "UNKNOWN_ERROR")
-  }
-  return body as T
+function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return apiRequest<T, ReportApiErrorCode>(path, init)
 }
 
 export class ReportService {

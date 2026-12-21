@@ -5,7 +5,7 @@ import { ReportBuilderHelper } from '#/features/reportFeatures/ReportBuilderHelp
 import { RouteError } from '#/components/route-error'
 import { i18next } from '#/lib/i18n'
 
-export const Route = createFileRoute('/reports/$patientId')({
+export const Route = createFileRoute('/_app/reports/$patientId')({
   loader: ({ params }) => ({
     patient: ReportBuilderHelper.loadPatient(Number(params.patientId)),
     settings: ReportBuilderHelper.loadSettings(),

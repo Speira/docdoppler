@@ -15,6 +15,13 @@ describe("loadConfig", () => {
       port: 3000,
       dbPath: path.join(DEFAULT_DATA_DIR, DB_FILE_NAME),
       staticDir: DEFAULT_STATIC_DIR,
+      auth: {
+        cookieSecure: false,
+        sessionIdleMs: 30 * 60_000,
+        sessionMaxMs: 12 * 3_600_000,
+        lockoutThreshold: 5,
+        lockoutMs: 15 * 60_000,
+      },
     });
   });
 
@@ -103,4 +110,49 @@ describe("loadConfig", () => {
       expect(() => loadConfig({ STATIC_DIR: staticDir })).toThrow(/STATIC_DIR=/);
     },
   );
+
+  describe("sessions and sign-in protection", () => {
+    it("reads every variable", () => {
+      expect(
+        loadConfig({
+          SESSION_COOKIE_SECURE: "true",
+          SESSION_IDLE_MINUTES: "10",
+          SESSION_MAX_HOURS: "8",
+          LOGIN_MAX_FAILURES: "3",
+          LOGIN_LOCKOUT_MINUTES: "60",
+        }).auth,
+      ).toEqual({
+        cookieSecure: true,
+        sessionIdleMs: 600_000,
+        sessionMaxMs: 8 * 3_600_000,
+        lockoutThreshold: 3,
+        lockoutMs: 3_600_000,
+      });
+    });
+
+    it("leaves the cookie without Secure unless asked (plain HTTP for now)", () => {
+      expect(loadConfig({}).auth.cookieSecure).toBe(false);
+      expect(loadConfig({ SESSION_COOKIE_SECURE: "0" }).auth.cookieSecure).toBe(false);
+      expect(loadConfig({ SESSION_COOKIE_SECURE: "TRUE" }).auth.cookieSecure).toBe(true);
+      expect(loadConfig({ SESSION_COOKIE_SECURE: "1" }).auth.cookieSecure).toBe(true);
+    });
+
+    it.each([
+      { SESSION_COOKIE_SECURE: "yes" },
+      { SESSION_COOKIE_SECURE: "on" },
+      { SESSION_IDLE_MINUTES: "0" },
+      { SESSION_IDLE_MINUTES: "30m" },
+      { SESSION_IDLE_MINUTES: "-5" },
+      { SESSION_IDLE_MINUTES: "1441" },
+      { SESSION_MAX_HOURS: "0" },
+      { SESSION_MAX_HOURS: "169" },
+      { SESSION_MAX_HOURS: "1.5" },
+      { LOGIN_MAX_FAILURES: "0" },
+      { LOGIN_MAX_FAILURES: "many" },
+      { LOGIN_LOCKOUT_MINUTES: "0" },
+      { SESSION_IDLE_MINUTES: "120", SESSION_MAX_HOURS: "1" },
+    ])("rejects %j", (env) => {
+      expect(() => loadConfig(env)).toThrow(ConfigError);
+    });
+  });
 });

@@ -1,5 +1,6 @@
-import { apiUrl } from "#/services/api-base"
-import { ApiError } from "./api-error"
+import { apiRequest } from "#/services/api-client"
+import { ApiError, commonApiErrorLabels } from "#/services/api-error"
+import type { CommonApiErrorCode } from "#/services/api-error"
 
 export interface ClinicSettingsRecord {
   id: number
@@ -27,11 +28,13 @@ export type SettingsApiErrorCode =
   | "SETTINGS_FIELD_INVALID"
   | "MINDRAY_SERVICE_DATE_INVALID"
   | "UNKNOWN_ERROR"
+  | CommonApiErrorCode
 
 export const settingsApiErrorLabels: Record<SettingsApiErrorCode, string> = {
   SETTINGS_FIELD_INVALID: "Une valeur des paramètres est invalide.",
   MINDRAY_SERVICE_DATE_INVALID: "La date de mise en service est invalide.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
+  ...commonApiErrorLabels,
 }
 
 export function settingsApiErrorMessage(error: unknown): string {
@@ -40,16 +43,8 @@ export function settingsApiErrorMessage(error: unknown): string {
     : settingsApiErrorLabels.UNKNOWN_ERROR
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  })
-  const body = await response.json().catch(() => undefined)
-  if (!response.ok) {
-    throw new ApiError<SettingsApiErrorCode>(body?.error ?? "UNKNOWN_ERROR")
-  }
-  return body as T
+function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return apiRequest<T, SettingsApiErrorCode>(path, init)
 }
 
 export class SettingsService {

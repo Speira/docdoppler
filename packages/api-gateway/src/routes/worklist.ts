@@ -5,6 +5,8 @@ import {
   getLatestRiskFactors,
   listPatientsByExamDate,
 } from "../db/patients.js";
+import { recordAudit } from "../audit/audit.js";
+import { auditEntry } from "../auth/context.js";
 import { validateWorklistQuery } from "../validation/worklist.js";
 
 export function createWorklistRouter(db: Database.Database): Router {
@@ -22,6 +24,9 @@ export function createWorklistRouter(db: Database.Database): Router {
         getLatestRiskFactors(db, patient.id),
       ),
     }));
+    // One entry per call; the caller is a signed-in user (/api/worklist) or
+    // the local DICOM bridge (role "machine").
+    recordAudit(db, auditEntry(req, res, "WORKLIST_READ"));
     res.status(200).json(items);
   });
 

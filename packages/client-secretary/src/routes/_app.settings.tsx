@@ -5,7 +5,7 @@ import { SettingsHelper } from '#/features/settingsFeatures/SettingsHelper'
 import { RouteError } from '#/components/route-error'
 import { i18next } from '#/lib/i18n'
 
-export const Route = createFileRoute('/settings')({
+export const Route = createFileRoute('/_app/settings')({
   loader: () => ({ settings: SettingsHelper.loadSettings() }),
   errorComponent: ({ error }) => <RouteError error={error} />,
   head: () => ({

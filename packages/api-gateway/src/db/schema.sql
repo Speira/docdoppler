@@ -106,3 +106,53 @@ CREATE TABLE IF NOT EXISTS clinic_settings (
 );
 
 INSERT OR IGNORE INTO clinic_settings (id) VALUES (1);
+
+-- Staff accounts (roadmap B1). Two roles, no sign-up: rows are created and
+-- managed by the `users` CLI on the clinic machine. An account is disabled,
+-- never deleted, so audit_log rows always resolve. `password_hash` is a
+-- self-describing scrypt string (see src/auth/passwords.ts). Time columns
+-- used for arithmetic (lockout, sessions) are Unix milliseconds.
+CREATE TABLE IF NOT EXISTS users (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  username            TEXT NOT NULL UNIQUE,
+  display_name        TEXT NOT NULL DEFAULT '',
+  role                TEXT NOT NULL CHECK (role IN ('secretary', 'doctor')),
+  password_hash       TEXT NOT NULL,
+  disabled            INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
+  failed_logins       INTEGER NOT NULL DEFAULT 0,
+  locked_until        INTEGER,
+  created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  password_changed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- One row per signed-in browser. Only the SHA-256 of the cookie token is
+-- stored, so a copy of the database cannot be replayed as a session.
+CREATE TABLE IF NOT EXISTS sessions (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash   TEXT NOT NULL UNIQUE,
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  created_at   INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+
+-- Append-only trace of who did what (roadmap B2). No clinical content, no
+-- patient name or birth date, no text supplied by the client: only ids, a
+-- fixed action code (AUDIT_ACTIONS in src/audit/audit.ts) and an outcome.
+-- username/role are copied as they were at the time. UPDATE and DELETE are
+-- refused by triggers installed by ensureAuditLogAppendOnly in index.ts.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  user_id        INTEGER,
+  username       TEXT,
+  role           TEXT,
+  action         TEXT NOT NULL,
+  patient_id     INTEGER,
+  report_id      INTEGER,
+  outcome        TEXT NOT NULL CHECK (outcome IN ('success', 'failure', 'denied')),
+  client_address TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_patient_id ON audit_log(patient_id);

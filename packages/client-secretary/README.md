@@ -72,6 +72,91 @@ Consequences of SPA mode to keep in mind when adding routes:
 - No server functions / server routes (`createServerFn`, `server.handlers`):
   there is no Start server in production.
 
+## Sign-in, session and roles (since 2026-12-21)
+
+Server rules (accounts, cookie, role matrix, error codes) are in
+`packages/api-gateway/README.md`, "Authentication, roles, audit". Everything
+frontend-side lives in `src/features/authFeatures/` plus two services.
+
+**API calls.** Services no longer call `fetch` themselves: they go through
+`apiRequest` in `src/services/api-client.ts` (JSON, same-origin so the session
+cookie travels, errors as `ApiError(code)`). `src/services/auth-service.ts`
+wraps `/api/auth/*`. Three codes can now come back from any call and have
+French labels shared by every service (`commonApiErrorLabels` in
+`api-error.ts`): `UNAUTHENTICATED`, `SESSION_EXPIRED`, `FORBIDDEN`.
+
+**Session state** is one small store outside React, `sessionStore.ts`
+(`unknown` → `anonymous` | `authenticated` | `expired`), read in components
+with `useSession()` / `useCan(permission)` (`useSession.ts`). It asks
+`GET /api/auth/me` once per page load.
+
+**Guard.** Every screen lives under the pathless layout route
+`routes/_app.tsx` (files named `_app.*.tsx`; the `_app` segment is not part of
+any URL), whose `beforeLoad` calls `AuthHelper.requireSession`: no session →
+redirect to `/login?redirect=<path asked for>`. Only `routes/login.tsx` is
+outside it. **A new screen must be created as `_app.<name>.tsx`** —
+`routes/routes.test.ts` fails otherwise. The guard is deliberately not on the
+root route: the root is prerendered into the shell at build time, and its
+`beforeLoad` is not something to rely on at the first page load. After sign-in
+the user lands on the path first asked for; `AuthHelper.safeRedirect` only
+accepts a path of this app (never `//host`, a full URL, or `/login` itself).
+
+**`/login`** (`routes/login.tsx` → `Login.tsx`, `LoginForm.tsx`): Identifiant,
+Mot de passe, one generic error ("Identifiant ou mot de passe incorrect." —
+never which field), the lockout message with the delay taken from
+`Retry-After`, and the "Aucun compte n'existe encore" state when
+`GET /api/auth/status` says `setup_required`.
+
+**Header** (`components/site-header.tsx` + `SessionMenu.tsx`): the navigation
+and, on the right, the user's displayed name, role ("Secrétaire" / "Médecin")
+and "Déconnexion". Before sign-in the header shows the logo only.
+"Déconnexion" navigates to `/login` *first* and the session is ended when that
+navigation goes through (`AuthHelper.enterLogin`) — so a form with unsaved
+edits still gets its "Quitter sans enregistrer ?" dialog, and choosing to stay
+leaves the user signed in.
+
+**A session that ends while the app is open.** Any API call answering 401
+moves the store to `expired`; the app does **not** navigate. Instead
+`SessionExpiredDialog` (mounted once by `SessionWatcher` in the root) opens
+over the current page with the sign-in form, the user name prefilled. Nothing
+is unmounted, so a half-typed patient file or report is intact behind the
+dialog; after signing in again the user presses "Enregistrer" once more. The
+failed save itself shows "Votre session a expiré. Reconnectez-vous puis
+réessayez : votre saisie est conservée." Screens whose *loader* failed for the
+same reason are reloaded after sign-in (`router.invalidate()`).
+`usePatientUnsavedGuard` is unchanged and still does its job for the one way
+out of that dialog, "Quitter vers l'écran de connexion", which is an ordinary
+navigation. Known gap: a PDF link opened in a new tab after the session ended
+shows the API's JSON 401, not this dialog.
+
+**Keep-alive** (`useSessionKeepAlive.ts`): the server's idle timeout counts
+requests, and writing a long report makes none. While the user types or
+clicks, the app calls `GET /api/auth/me` at most once every 5 minutes; an
+untouched tab sends nothing and times out normally.
+
+**Roles** — the server decides (403 `FORBIDDEN`); `permissions.ts` mirrors the
+two restricted actions so the interface does not offer them:
+
+| Permission | Doctor | Secretary |
+| --- | --- | --- |
+| `report.create` | "Nouveau rapport" in the patient list and the file's report history; the report builder | actions hidden; `/reports/$patientId` typed by hand shows "Rédaction réservée au médecin" (`RestrictedNotice`) |
+| `settings.edit` | editable settings | same screen read-only: one disabled `<fieldset>`, a "Consultation seule" note, no save button |
+
+Everything else (patients, risk factors, archive/restore, reading reports and
+PDFs) is offered to both. A forbidden action attempted anyway (stale tab,
+hand-made request) surfaces as "Cette action n'est pas autorisée pour votre
+profil." in the screen's usual error toast. Keep `permissions.ts` in step with
+`api-gateway/src/auth/policy.ts`.
+
+**Dev server.** Sign-in works through the vite proxy as-is (cookie on
+`localhost:3001`). Do not add `changeOrigin: true` to the `/api` proxy: the
+API compares the browser's `Origin` with `Host` and would refuse every write.
+
+**Fonts.** The API's Content-Security-Policy allows styles and fonts from this
+server only, so the Google Fonts `@import` at the top of `src/styles.css` is
+blocked in production (console error, fallback fonts). Self-host Fraunces and
+Manrope or remove the import — see the API README, "Security headers".
+
 ## Patient archive (since 2026-12-21)
 
 A patient is never deleted from the UI or the API — the old "Supprimer le

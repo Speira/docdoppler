@@ -4,6 +4,8 @@ import type Database from "better-sqlite3";
 import { createApp, FRONTEND_BUILD_COMMAND, SPA_SHELL_FILE } from "./app.js";
 import { ConfigError, loadConfig, type ServerConfig } from "./config.js";
 import { getDb } from "./db/index.js";
+import { deleteExpiredSessions } from "./db/sessions.js";
+import { countUsers } from "./db/users.js";
 
 function fail(message: string): never {
   console.error(`[api-gateway] ${message}`);
@@ -50,7 +52,7 @@ if (existsSync(config.staticDir) && !statSync(config.staticDir).isDirectory()) {
 }
 const frontendBuilt = existsSync(path.join(config.staticDir, SPA_SHELL_FILE));
 
-const server = createApp(db, { staticDir: config.staticDir }).listen(
+const server = createApp(db, { staticDir: config.staticDir, auth: config.auth }).listen(
   config.port,
   config.host,
 );
@@ -59,6 +61,17 @@ server.on("listening", () => {
   const host = config.host.includes(":") ? `[${config.host}]` : config.host;
   console.log(`[api-gateway] Listening on http://${host}:${config.port}`);
   console.log(`[api-gateway] Database: ${config.dbPath}`);
+  console.log(
+    `[api-gateway] Sessions: idle ${config.auth.sessionIdleMs / 60_000} min, ` +
+      `max ${config.auth.sessionMaxMs / 3_600_000} h, cookie Secure=${config.auth.cookieSecure}`,
+  );
+  if (countUsers(db) === 0) {
+    console.warn(
+      "[api-gateway] No account exists yet — nobody can sign in. Create one with " +
+        "`pnpm --filter @speira-docdoppler/api-gateway run users create <name> --role doctor` " +
+        "(same DATA_DIR / DB_PATH as this server).",
+    );
+  }
   if (frontendBuilt) {
     console.log(`[api-gateway] Frontend: ${config.staticDir}`);
   } else {
@@ -84,6 +97,18 @@ server.on("error", (error: NodeJS.ErrnoException) => {
   }
   fail(`Server error: ${describeError(error)}`);
 });
+
+// Sessions past their idle or absolute limit are refused when presented; this
+// only removes the rows nobody presents again.
+const sessionCleanup = setInterval(() => {
+  try {
+    deleteExpiredSessions(db, Date.now(), config.auth);
+  } catch (error) {
+    console.error(`[api-gateway] Session cleanup failed: ${describeError(error)}`);
+  }
+}, 15 * 60_000);
+sessionCleanup.unref();
+deleteExpiredSessions(db, Date.now(), config.auth);
 
 // Stop cleanly on Ctrl+C / service stop: finish in-flight requests, then close
 // the SQLite file.

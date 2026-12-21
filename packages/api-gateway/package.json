@@ -8,6 +8,8 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "start": "tsx src/server.ts",
+    "users": "tsx src/cli/users.ts",
+    "audit": "tsx src/cli/audit.ts",
     "test": "vitest run"
   },
   "keywords": [],

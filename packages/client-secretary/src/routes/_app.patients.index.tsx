@@ -6,7 +6,7 @@ import type { ReportStatusFilter } from '#/features/patientFeatures/PatientListH
 import { RouteError } from '#/components/route-error'
 import { i18next } from '#/lib/i18n'
 
-export const Route = createFileRoute('/patients/')({
+export const Route = createFileRoute('/_app/patients/')({
   validateSearch: (search: Record<string, unknown>): { reportFilter?: ReportStatusFilter } => {
     const reportFilter = PatientListHelper.parseReportFilter(search.reportFilter)
     return reportFilter === 'all' ? {} : { reportFilter }

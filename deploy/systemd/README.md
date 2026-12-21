@@ -220,13 +220,67 @@ Expected:
 - the bridge logs show `listening on <CLINIC_IP>:11112` / `:11113` and **no**
   warning about an unset AE-title allowlist;
 - the API log shows the frontend directory, not "Frontend build not found";
+  it also shows `No account exists yet` until step 9 is done — expected;
 - `ls -ld /var/lib/docdoppler/db /var/lib/docdoppler/received_sr` → `drwx------ docdoppler docdoppler`.
 
 Then, **from the other computer** (a test from this machine goes through
 loopback and proves nothing about the firewall): open
 `http://<CLINIC_IP>:<API_PORT>/` in the browser, and from the Mindray run the
 "Vérifier" (C-ECHO) of both DICOM service entries. Each produces a line in the
-corresponding bridge log. That only works once the firewall is done:
+corresponding bridge log. That only works once the firewall (below) is done —
+and the browser shows the sign-in page, usable once the accounts exist (step 9).
+
+### 9. Create the two accounts
+
+Nobody can sign in until this is done: the app has no sign-up screen, and a
+fresh (or freshly upgraded) database holds no account. The sign-in page says
+so ("Aucun compte n'existe encore").
+
+Accounts are created on this machine, as the service account (the database
+directory is readable by `docdoppler` only), with the **same `DATA_DIR`** as in
+`/etc/docdoppler/api.env`. Run it in a real terminal — the password is asked
+twice at a hidden prompt and is refused from a pipe:
+
+```sh
+cd /opt/docdoppler/packages/api-gateway
+sudo -u docdoppler env DATA_DIR=/var/lib/docdoppler/db \
+     ./node_modules/.bin/tsx src/cli/users.ts create <DOCTOR_LOGIN> --role doctor --name "<DOCTOR_DISPLAY_NAME>"
+sudo -u docdoppler env DATA_DIR=/var/lib/docdoppler/db \
+     ./node_modules/.bin/tsx src/cli/users.ts create <SECRETARY_LOGIN> --role secretary --name "<SECRETARY_DISPLAY_NAME>"
+sudo -u docdoppler env DATA_DIR=/var/lib/docdoppler/db \
+     ./node_modules/.bin/tsx src/cli/users.ts list
+```
+
+- Each command first prints `Database: …` — check it is
+  `/var/lib/docdoppler/db/docdoppler.sqlite3`. It refuses to run if that file
+  does not exist yet (start the API once first, step 7).
+- Passwords: at least 10 characters. Let each person type their own; do not
+  write them in a file or a shell history (they are never a command argument).
+- User names: 2–32 of `a-z 0-9 . _ -`. The `--name` is what the app shows in
+  its header next to "Médecin" / "Secrétaire".
+- The services do not need a restart.
+
+This is the direct form of
+`pnpm --filter @speira-docdoppler/api-gateway run users -- …` (same program,
+without going through pnpm as the service account). Not yet run on a real
+install — if `tsx` cannot write its cache there, add
+`TMPDIR=/var/lib/docdoppler/db` to the `env` list and report it.
+
+Later, with the same prefix:
+
+| Need | Command |
+| --- | --- |
+| Forgotten password | `… users.ts passwd <login>` (closes that account's sessions) |
+| "Trop de tentatives" lockout, without waiting 15 min | `… users.ts unlock <login>` |
+| Someone leaves | `… users.ts disable <login>` (accounts are never deleted) |
+| Who did what | `… src/cli/audit.ts tail --n 200` or `tail --patient <id>` — see `packages/api-gateway/README.md`, "Audit log" |
+
+Then sign in from **each** of the two computers, once per role, and check that
+the secretary has no "Nouveau rapport" action and cannot edit "Paramètres".
+
+An existing installation that is **updated** to the version with accounts
+needs this step too, once: its database is upgraded automatically at the next
+start, and starts with no account.
 
 ## Firewall
 
@@ -398,6 +452,9 @@ Always begin with `systemctl status <unit>` and `journalctl -u <unit> -n 50`.
 | "Failed to load environment files: No such file or directory" | `/etc/docdoppler/api.env` or `bridge.env` missing | Step 6 |
 | API: `[api-gateway] HOST… is not an address of this machine`; bridge: `OSError: [Errno 99] Cannot assign requested address`, restarting every few seconds | The machine does not hold `<CLINIC_IP>` (yet, or any more) | `ip -brief addr`. Address changed → DHCP reservation, step 5. Only at boot and it recovers alone → wait-online / per-user Wi-Fi, step 5 |
 | API: port already in use; bridge: `OSError: [Errno 98] Address already in use` | A copy started by hand is still running (`pnpm dev`, a terminal) | `sudo ss -tlnp \| grep <port>`, stop the other process |
+| Sign-in page says "Aucun compte n'existe encore"; API log says `No account exists yet` | No account in the database the service uses | Step 9. If accounts were created but with another `DATA_DIR`, the `Database: …` line of the command shows where they went |
+| Correct password, yet the sign-in page comes back / every page returns to "Connexion" | `SESSION_COOKIE_SECURE=true` while the app is opened over `http://` — the browser never sends the cookie back | Set it to `false` until HTTPS is in place, restart the API |
+| "Trop de tentatives" at sign-in | Five wrong passwords: the account is locked for `LOGIN_LOCKOUT_MINUTES` | Wait, or `users.ts unlock <login>` (step 9) |
 | API: data directory "cannot be created/written", `EROFS` or `EACCES` | `DATA_DIR` is not the directory in `ReadWritePaths=`, or not owned by `docdoppler` | Make `api.env`, the unit and step 2 agree |
 | API: `ERR_PNPM_…`, or pnpm tries to download something and fails | pnpm does not satisfy `devEngines`, or `node_modules` is missing/incomplete | Install a matching pnpm system-wide; `pnpm install --frozen-lockfile` as `<ADMIN_USER>` |
 | API: an error mentioning `better_sqlite3.node` / `NODE_MODULE_VERSION` | Node was upgraded after `pnpm install` | `pnpm rebuild better-sqlite3` (or reinstall) as `<ADMIN_USER>`, restart |

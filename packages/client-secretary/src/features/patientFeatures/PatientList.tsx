@@ -14,6 +14,7 @@ import { Suspense, use, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { useCan } from '#/features/authFeatures/useSession'
 import { PatientListHelper } from './PatientListHelper'
 import type {
   ExamDaySection,
@@ -336,6 +337,9 @@ function PatientRow({
   onRestore: (patient: PatientWithReportStatus) => void
   t: Translate
 }) {
+  // Writing a report is the doctor's action; the secretary still opens the
+  // existing one.
+  const canCreateReport = useCan('report.create')
   const hasReport = patient.latestReportId !== null
   // An archived file is read-only: its reports can still be opened, but no new
   // one is started from here — the only other action is putting it back.
@@ -425,18 +429,20 @@ function PatientRow({
                   <span className="hidden sm:inline">{t('Voir rapport')}</span>
                 </a>
               </Button>
-              <Button asChild size="icon-sm" variant="ghost">
-                <Link
-                  to="/reports/$patientId"
-                  params={{ patientId: String(patient.id) }}
-                  aria-label={t('Nouveau rapport')}
-                  title={t('Nouveau rapport')}
-                >
-                  <FilePlus />
-                </Link>
-              </Button>
+              {canCreateReport && (
+                <Button asChild size="icon-sm" variant="ghost">
+                  <Link
+                    to="/reports/$patientId"
+                    params={{ patientId: String(patient.id) }}
+                    aria-label={t('Nouveau rapport')}
+                    title={t('Nouveau rapport')}
+                  >
+                    <FilePlus />
+                  </Link>
+                </Button>
+              )}
             </>
-          ) : (
+          ) : !canCreateReport ? null : (
             <Button asChild size="sm" variant="secondary">
               <Link
                 to="/reports/$patientId"

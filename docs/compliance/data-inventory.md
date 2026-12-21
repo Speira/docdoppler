@@ -1,6 +1,6 @@
 # Personal-data inventory
 
-Status: draft, 2026-12-07. Roadmap task D7 (`docs/roadmap.md`), to be reviewed
+Status: draft, 2026-12-07; accounts/sessions/audit-log rows added 2026-12-21. Roadmap task D7 (`docs/roadmap.md`), to be reviewed
 by the doctor. Per the roadmap's ground rule 5, any task that touches personal
 data updates this file.
 
@@ -41,6 +41,36 @@ Facts common to every row stored in SQLite:
   File permissions and disk encryption on the clinic machine: not determined
   (not set by the code).
 
+## Update 2026-12-21 — accounts, roles, audit log (roadmap B1–B4)
+
+Written from the code of branch `feat/production-readiness` (working tree,
+`packages/api-gateway/src/auth`, `src/audit`, `src/security`, `src/routes`).
+It **supersedes** the three "facts common to every row" above that say the API
+has no authentication, no roles and no audit log, and the "anyone reaching the
+API" wording in the "Who can access it today" column of rows 1–5 and 7:
+
+- Every `/api` route except sign-in requires a session (cookie obtained with a
+  user name and password). "Anyone reaching the API" now reads **"a signed-in
+  staff account"**: both roles (`secretary`, `doctor`) can list and read
+  patients, risk factors, report lists and PDFs and read the clinic settings,
+  and can create/edit/archive/restore patients and add risk-factor entries;
+  **only the doctor** can create a report or change the clinic settings. The
+  full table is in `packages/api-gateway/README.md`, "Role matrix".
+- A signed-in secretary can therefore read every report PDF. Report ids are
+  still sequential, but a PDF can no longer be fetched without a session.
+- `GET /worklist` (row 7's HTTP leg) is answered without a session **only to
+  a caller on the clinic machine itself** (loopback or one of the machine's own
+  addresses); from any other machine it is refused. `GET /api/worklist` needs a
+  session. The DICOM leg (port 11112) is unchanged by this work.
+- CORS: the API sends no CORS header (already the case since the frontend is
+  served by the API).
+- Every read of a patient file, report list or PDF, every change, every
+  sign-in and every refusal is recorded in the audit log (row 13).
+- Still true: anyone with an operating-system account able to read the SQLite
+  file bypasses all of this; the code applies no encryption to the file.
+
+New rows 11–13 below. Row 8 (API logs) is rewritten.
+
 ## Inventory
 
 | # | What | Where exactly | Who can access it today | Purpose | Retention as implemented | Legal basis | Notes |
@@ -52,14 +82,21 @@ Facts common to every row stored in SQLite:
 | 5 | **Clinic settings**: doctor's name, professional membership line, RPPS number, Adeli number, practice address, scanner characteristics and service date | Table `clinic_settings`, single row (`id = 1`) | Anyone reaching the API: `GET /settings`, `PUT /settings` | Letterhead and TECHNIQUE paragraph of the report | **None.** Overwritten in place on each save; no history | To be completed by the practice/PRO | Personal data of the doctor (professional identifiers), not of patients |
 | 6 | **Raw received SR files** (DICOM Structured Reports sent by the scanner): measurements plus the identifiers the scanner embeds | `packages/dicom-bridge/data/received_sr/<StudyInstanceUID>/<SOPInstanceUID>.dcm` (git-ignored), or under `BRIDGE_STORE_DIR` (`store_scp.py`, `config.py`) | Any operating-system account able to read the directory. The code sets no permissions on the directories or files (process defaults apply). Nothing in the application reads these files | None at present: kept as samples for a future parser (roadmap Stage 2) | **None.** Never purged. A re-sent instance overwrites its own file; nothing else is ever removed | To be completed by the practice/PRO | Exact identity content of the files: not determined here (files not opened); project notes say they carry patient identity in clear plus our `PatientID`, `AccessionNumber` and `StudyInstanceUID`. Files are **not** removed when the patient is deleted from the database. The Storage SCP accepts a file from any calling AE title unless `BRIDGE_ALLOWED_CALLING_AETS` is set. Roadmap B8 covers this |
 | 7 | **Worklist data in transit to the scanner**: patient name, internal id, date of birth, sex, risk-factor line, accession number, StudyInstanceUID, exam date | Not stored by the bridge (each query is answered live). Path: `GET /worklist?date=` on the API (JSON over plain HTTP, default `http://localhost:3000`) → bridge → DICOM C-FIND response over TCP port 11112 (`mapping.py`, `scp.py`). The code configures no TLS | Any DICOM peer that can reach port 11112, unless `BRIDGE_ALLOWED_CALLING_AETS` is set (default: unset, any caller accepted; the bridge logs a warning at start). Default bind address is `0.0.0.0` (all interfaces). The caller chooses the date, so any day's list can be requested. The same data is available to anyone reaching `GET /worklist` on the API | Putting the patient's identity on the scanner so the operator does not retype it | Nothing retained by the bridge. Once received, the data is on the scanner: its retention there is outside this application and not determined | To be completed by the practice/PRO | The risk-factor line (health data) has been part of this since 2026-09-11. An AE title is an identifier, not a secret |
-| 8 | **API logs** | The API contains no request or access logging. Start-up lines (address, database path) and fatal start-up errors go to the terminal | Whoever sees the terminal | Operation | Nothing is written to a file by the code | To be completed by the practice/PRO | What Express's default error handler prints on an unhandled error: not determined. No audit trail exists (roadmap B2) |
+| 8 | **API logs** | Standard output of the API process (the systemd journal when installed per `deploy/systemd/`). Since 2026-12-21: start-up lines (address, database path, session settings), and **one line per `/api` or `/worklist` request** holding the HTTP method, the route *pattern* (`/api/patients/:id` — not the URL, not the query string), the status code and the internal **user id** (or `machine` / `-`). On an unhandled error: the error's class, its code and stack frames, **not its message** (`security/errors.ts`) | Whoever can read the terminal or the journal | Operation, diagnosing failures | Nothing is written to a file by the code; journal retention is the machine's systemd configuration (not determined) | To be completed by the practice/PRO | Contains no patient name, birth date, clinical text, password or session token — asserted by a test that drives every route with a recognisable fake identity and searches everything the process writes (`security/security.test.ts`, "log hygiene"). A staff member's *user id* and the time and kind of each request are in it: that is activity data about staff. The client receives only a fixed error code, never a stack trace |
 | 9 | **Bridge logs** (both SCPs) | Terminal output only (`logging_setup.py`, `logging.basicConfig`); no log file is configured in code. Whether output is captured to a file or journal depends on how the process is started: not determined (no service unit in the repository) | Whoever sees the terminal or its capture | Diagnosing connection problems with the scanner | None defined by the code | To be completed by the practice/PRO | At the default `INFO` level the bridge's own lines contain: peer IP address and port, calling AE title, negotiated SOP classes, and for each stored SR its SOP Instance UID and file path (which includes the StudyInstanceUID). No patient name at this level in the lines the bridge itself writes. **At `BRIDGE_LOG_LEVEL=DEBUG`** the pynetdicom library logs each worklist response dataset — patient name, date of birth, sex, risk factors (checked in the installed library: `LOG_RESPONSE_IDENTIFIERS` defaults to `True`). The project README recommends `DEBUG` for on-site troubleshooting. What the library logs for a received SR at `DEBUG`: not determined |
 | 10 | **Backups** (planned) | None. No backup code, script or schedule exists in the repository | — | Recovery after loss of the machine or the file | — | To be completed by the practice/PRO | Roadmap B6. Until then the SQLite file and the SR directory exist in one copy each, as far as the code is concerned |
+| 11 | **Staff accounts**: user name, displayed name, role (`secretary` / `doctor`), password hash (scrypt, per-account salt — the password itself is never stored), disabled flag, failed-sign-in counter, lock expiry, creation date, date of last password change — personal data about **staff**, not patients | Table `users` in the SQLite file | The API exposes only the signed-in user's own id, user name, displayed name and role (`GET /api/auth/me`); no route lists accounts or returns a hash. Managed only through the `users` command on the clinic machine, i.e. by whoever has a shell there under an account that can write the database | Identifying who uses the application; access control by role | **Kept indefinitely.** An account can be disabled, never deleted (database trigger `users_no_delete`), so audit entries keep resolving. The password hash is replaced on `passwd`; no history of previous hashes | To be completed by the practice/PRO | Two accounts expected (one secretary, one doctor). The displayed name is free text chosen at creation. A copy of the database (or a backup) contains the hashes: offline guessing is slowed by scrypt (N = 2^17) but a weak password remains weak — minimum length is 10 characters, no other rule |
+| 12 | **Sessions**: SHA-256 of the session token, user id, sign-in time, time of last request | Table `sessions` in the SQLite file. The token itself exists only in the user's browser, in the cookie `docdoppler_session` (`HttpOnly`, `SameSite=Strict`; `Secure` once HTTPS is configured) | Not exposed by any route. The stored hash cannot be used as a session | Keeping a user signed in between requests | **Deleted automatically**: 30 minutes after the last request, or 12 hours after sign-in (both configurable: `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS`), on sign-out, when the account is disabled or its password changed. Expired rows are removed when presented, at each sign-in and every 15 minutes while the server runs | To be completed by the practice/PRO | A backup taken while a session is open contains its hash and timestamps (staff activity data), not a usable token. A second, in-memory-only record: sign-in attempt counters per client address and per unknown user name, lost at restart |
+| 13 | **Audit log**: time (UTC), user id, user name and role as they were at the time, a fixed action code, patient id and/or report id when relevant, outcome (`success` / `failure` / `denied`), client IP address | Table `audit_log` in the SQLite file | Not exposed by any route and not shown in the interface. Read with the `audit tail` command on the clinic machine (same access as row 11), or by anyone able to read the SQLite file | Traceability of access to patient data (who read or changed which file, who signed in, what was refused) | **Kept indefinitely; cannot be shortened by the application**: database triggers (`audit_log_no_update`, `audit_log_no_delete`) abort any `UPDATE` or `DELETE`. No purge exists. Included in every backup of the database | To be completed by the practice/PRO | **Contains no patient name, no birth date, no clinical content and no free text** — only internal ids and codes (asserted by tests). It *is* personal data about staff (who did what, when, from which computer) and, through the patient id, a record that a given file was consulted. What is typed as the user name of a failed sign-in is not stored. Actions recorded: sign-in success/failure, lockout, sign-out, session expiry, refusals (403), patient list/read/create/edit/archive/restore, risk-factor entry, report list/create/PDF, settings change, worklist read (by a user or by the local bridge), account management by the `users` command. Not recorded: unauthenticated requests refused with 401, requests that failed validation. A retention period for this log is a decision for the practice (point 6 below) |
 
 ## Other places personal data can be
 
-- **Browser.** The frontend code uses no `localStorage`, `sessionStorage`,
-  cookies or IndexedDB (searched in `packages/client-secretary/src`). Whether
+- **Browser.** Since 2026-12-21 the browser holds one cookie, the session
+  token (row 12) — set by the server, `HttpOnly`, not readable by the page's
+  code. The frontend code itself uses no `localStorage`, `sessionStorage`
+  or IndexedDB (searched in `packages/client-secretary/src`; the router's
+  scroll-restoration snippet uses `sessionStorage` for scroll positions only).
+  API responses, PDFs included, are now sent with `Cache-Control: no-store`. Whether
   its libraries or the browser cache keep anything: not determined. PDFs opened
   in the browser can be saved to the user's download folder.
 - **The scanner (Mindray ME8).** Holds the worklist identities it received and
@@ -77,3 +114,9 @@ Facts common to every row stored in SQLite:
 3. What to do with received SR files while no parser uses them (roadmap B8).
 4. Whether the PDF as issued should be kept, since the application currently cannot reproduce it exactly later.
 5. The log level used in normal operation, given what `DEBUG` writes.
+6. A retention period for the audit log (row 13) and for disabled staff
+   accounts (row 11): today both are kept forever and the application cannot
+   remove either. Also who, in the practice, is allowed to read the audit log —
+   today it is whoever administers the clinic machine.
+7. Whether staff are told that their access to patient files is logged
+   (information of the persons concerned — to be settled with the PRO).
