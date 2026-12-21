@@ -24,7 +24,7 @@ Type=exec
 User=docdoppler
 Group=docdoppler
 WorkingDirectory=/opt/docdoppler
-# HOST, PORT, DATA_DIR — see api.env.example.
+# HOST, PORT, DATA_DIR, TLS_CERT_FILE, TLS_KEY_FILE — see api.env.example.
 EnvironmentFile=/etc/docdoppler/api.env
 # pnpm, tsx and node occasionally want a cache/state directory under $HOME.
 # The code tree and the real home are read-only here, so point them at a
@@ -76,6 +76,11 @@ ReadWritePaths=/var/lib/docdoppler/db
 # Received SR files belong to the storage bridge; the API has no business
 # there ("-" = no error if the directory does not exist).
 InaccessiblePaths=-/var/lib/docdoppler/received_sr
+# TLS certificate and private key: /etc/docdoppler/tls (deploy/tls/README.md).
+# Nothing to declare for them: /etc stays readable (read-only) under
+# ProtectSystem=strict, and access to the key is decided by its own owner and
+# mode (docdoppler:docdoppler 0400 — the API refuses a looser one). The bridge
+# units hide that directory from their processes.
 # /home, /root and /run/user are hidden. Consequence: the code must NOT be
 # installed under /home.
 ProtectHome=true
@@ -99,7 +104,7 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RemoveIPC=true
-# IPv4/IPv6 to serve HTTP, UNIX for name-service lookups, NETLINK because
+# IPv4/IPv6 to serve HTTP(S), UNIX for name-service lookups, NETLINK because
 # node/glibc enumerate the machine's addresses through it.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallArchitectures=native

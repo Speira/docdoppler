@@ -86,8 +86,28 @@ export const API_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 
 /** The PDF is rendered by the browser's own viewer, which a `default-src 'none'` can break. */
 export const PDF_CONTENT_SECURITY_POLICY = "frame-ancestors 'none'";
 
+/**
+ * HSTS, sent on HTTPS responses only (a browser ignores it over plain HTTP
+ * anyway, and development stays header-free).
+ *
+ * - 30 days: long enough to cover a holiday, short enough that a decision to
+ *   go back to plain HTTP, or a forgotten browser, sorts itself out.
+ * - No `includeSubDomains`, no `preload`: the host is a LAN address or a bare
+ *   machine name; there are no subdomains and no public registration.
+ *
+ * What it really does here: browsers do not record HSTS for an IP-address
+ * host at all, nor for a connection whose certificate they do not trust
+ * (the "accept the risk" path). It takes effect only where the app is opened
+ * by *name* and the certificate was imported — and there it also removes the
+ * "continue anyway" button on a later certificate error, which is the point.
+ */
+export const STRICT_TRANSPORT_SECURITY = "max-age=2592000";
+
 /** On every response, whatever the route. */
-export function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
+export function securityHeaders(req: Request, res: Response, next: NextFunction): void {
+  // `trust proxy` is off, so `secure` is the socket's own state (TLS or not),
+  // never a forwarded header.
+  if (req.secure) res.setHeader("Strict-Transport-Security", STRICT_TRANSPORT_SECURITY);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   // Same-origin navigations keep their referrer (it never leaves this

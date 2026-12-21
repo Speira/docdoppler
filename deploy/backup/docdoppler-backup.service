@@ -33,4 +33,6 @@ IOSchedulingClass=idle
 PrivateNetwork=true
 NoNewPrivileges=true
 ProtectSystem=full
+# Same account as the API: keep the TLS private key out of reach.
+InaccessiblePaths=-/etc/docdoppler/tls
 PrivateDevices=true

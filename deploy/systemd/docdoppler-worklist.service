@@ -92,6 +92,9 @@ SystemCallErrorNumber=EPERM
 # what the API answers. Hide both data directories from it.
 InaccessiblePaths=-/var/lib/docdoppler/db
 InaccessiblePaths=-/var/lib/docdoppler/received_sr
+# The API's TLS private key lives in /etc/docdoppler/tls, owned by this same
+# account: hide it, this unit never needs it.
+InaccessiblePaths=-/etc/docdoppler/tls
 # IPv4/IPv6 for DICOM and for the HTTP call to the API, UNIX for name-service
 # lookups, NETLINK because glibc's resolver enumerates local addresses.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

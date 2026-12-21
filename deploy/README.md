@@ -105,7 +105,7 @@ is sent. The running services cannot reach the Internet at all.
    systemctl status 'docdoppler-*' --no-pager
    systemctl --failed
    journalctl -b -u docdoppler-api -u docdoppler-worklist -u docdoppler-store --since "-5min" --no-pager
-   sudo ss -tlnp | grep -E ':(3000|11112|11113)\b'
+   sudo ss -tlnp | grep -E ':(3000|3080|11112|11113)\b'   # 3080 = loopback worklist listener, HTTPS installs only
    ```
 
    Then by hand, **from the other computer**: the patient list opens, the most

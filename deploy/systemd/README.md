@@ -3,7 +3,8 @@
 Makes the API (with the frontend) and the two DICOM bridges start at boot,
 restart after a crash, run under an unprivileged account, and stay reachable
 by the Mindray after a reboot. Updating and rolling back: [`../README.md`](../README.md).
-Backups: [`../backup/README.md`](../backup/README.md).
+Backups: [`../backup/README.md`](../backup/README.md). HTTPS certificate:
+[`../tls/README.md`](../tls/README.md).
 
 | File | Role |
 |---|---|
@@ -31,6 +32,7 @@ the `pnpm` path (step 3) and possibly one sandboxing line; the
 | `/var/lib/docdoppler/db` | The SQLite database `docdoppler.sqlite3` (+ `-wal`, `-shm`) — **patient data** | `docdoppler:docdoppler`, `0700` |
 | `/var/lib/docdoppler/received_sr` | SR files received from the Mindray — **patient data in clear** | `docdoppler:docdoppler`, `0700` |
 | `/etc/docdoppler` | `api.env`, `bridge.env` (and `backup.env`, the backup public key). No secret | `root:docdoppler`, `0750`; files `0640` |
+| `/etc/docdoppler/tls` | `docdoppler.crt` (public) and `docdoppler.key` — **the one secret of the install**, the HTTPS private key. Outside the code and outside the database directory | dir `root:docdoppler`, `0750`; `.crt` `root:docdoppler` `0644`; `.key` `docdoppler:docdoppler` `0400` |
 | `/var/cache/docdoppler-api` | Disposable cache for pnpm/tsx. Created by systemd | automatic, `0700` |
 | `/etc/systemd/system/docdoppler-*` | The installed units | `root:root`, `0644` |
 
@@ -51,7 +53,8 @@ in the install notes, before starting.
 | `<LAN_SUBNET>` | The clinic network in CIDR form, e.g. `192.168.1.0/24` | `ip route` | firewall rule for the API port, optional drop-ins |
 | `<LAN_IFACE>` | Network interface on the clinic LAN, e.g. `wlan0`, `eno1` | `ip -brief addr` | ufw/nftables variants, diagnostics |
 | `<NM_CONNECTION>` | NetworkManager profile of the clinic network (usually the Wi-Fi name) | `nmcli connection show --active` | firewall zone binding |
-| `<API_PORT>` | `PORT` in `api.env` — `3000` unless changed | — | firewall rule, `BRIDGE_WORKLIST_URL` |
+| `<API_PORT>` | `PORT` in `api.env` — `3000` unless changed. HTTPS once step 6b is done | — | firewall rule, the browsers' bookmark (`https://<CLINIC_IP>:<API_PORT>/`) |
+| `<WORKLIST_PORT>` | `WORKLIST_HTTP_PORT` in `api.env` — `3080` unless changed. Loopback only, plain HTTP, worklist only | — | `BRIDGE_WORKLIST_URL`. **Never** in a firewall rule |
 | `<ADMIN_USER>` | The personal account of whoever installs and updates (has sudo). Not the account the secretary/doctor work in | — | ownership of `/opt/docdoppler` |
 | `<SECOND_PC_IP>` | The other computer that uses the app (secretary or doctor) | on that computer | only for the reboot test and the optional per-machine firewall rule |
 | `/opt/docdoppler`, `/var/lib/docdoppler`, `docdoppler` | Install path, data path, service account. Fixed names used by every file in `deploy/`. Changing one means editing all five units **and** `deploy/backup/` | — | everywhere |
@@ -184,8 +187,39 @@ sudoedit /etc/docdoppler/bridge.env
 grep -n '<' /etc/docdoppler/*.env       # must print nothing but comments
 ```
 
-`HOST` in `api.env`, and `BRIDGE_BIND_HOST` + the host in `BRIDGE_WORKLIST_URL`
-in `bridge.env`, are the same `<CLINIC_IP>`.
+`HOST` in `api.env` and `BRIDGE_BIND_HOST` in `bridge.env` are the same
+`<CLINIC_IP>`. `BRIDGE_WORKLIST_URL` is `http://127.0.0.1:<WORKLIST_PORT>/worklist`
+(the examples are written for HTTPS, step 6b; without TLS it is
+`http://<CLINIC_IP>:<API_PORT>/worklist` instead — see the comment in
+`bridge.env.example`).
+
+### 6b. HTTPS: certificate and key
+
+The example `api.env` turns HTTPS on, so the API **does not start** until the
+certificate and key it names exist. Full procedure, with the reasons:
+[`../tls/README.md`](../tls/README.md). In short:
+
+```sh
+sudo deploy/tls/make-cert.sh --out /etc/docdoppler/tls <CLINIC_IP>     # write the SHA-256 fingerprint down
+sudo chown root:docdoppler       /etc/docdoppler/tls /etc/docdoppler/tls/docdoppler.crt
+sudo chmod 0750                  /etc/docdoppler/tls
+sudo chmod 0644                  /etc/docdoppler/tls/docdoppler.crt
+sudo chown docdoppler:docdoppler /etc/docdoppler/tls/docdoppler.key
+sudo chmod 0400                  /etc/docdoppler/tls/docdoppler.key
+```
+
+- The certificate names `<CLINIC_IP>`: it is one more reason the address must
+  be fixed (step 5). A changed address means a new certificate and a new trust
+  step on both computers.
+- Each computer's browser must then be told to trust the certificate, after
+  comparing the fingerprint: `../tls/README.md`, step 4. Do it once the
+  services run (step 8).
+- The certificate expires after two years. Note the date printed by
+  `make-cert.sh` in a calendar; `deploy/tls/show-cert.sh` shows it again.
+- To install without HTTPS first (a test on this machine alone): comment out
+  `TLS_CERT_FILE`, `TLS_KEY_FILE` and `SESSION_COOKIE_SECURE` in `api.env` and
+  use the plain-HTTP `BRIDGE_WORKLIST_URL`. Passwords and patient data then
+  cross the LAN in clear.
 
 ### 7. Install and enable the units
 
@@ -209,14 +243,23 @@ systemctl status 'docdoppler-*' --no-pager      # three services "active (runnin
 systemctl --failed                              # must list no docdoppler unit
 journalctl -u docdoppler-api.service -n 30 --no-pager
 journalctl -u docdoppler-worklist.service -u docdoppler-store.service -n 30 --no-pager
-sudo ss -tlnp | grep -E ':(<API_PORT>|11112|11113)\b'
+sudo ss -tlnp | grep -E ':(<API_PORT>|<WORKLIST_PORT>|11112|11113)\b'
 systemctl list-timers 'docdoppler-*'
+curl --cacert /etc/docdoppler/tls/docdoppler.crt https://<CLINIC_IP>:<API_PORT>/api/auth/status
+curl "http://127.0.0.1:<WORKLIST_PORT>/worklist?date=$(date +%F)"
 ```
 
 Expected:
 
-- `ss` shows three listening sockets, each on `<CLINIC_IP>` (not `0.0.0.0`,
-  not `127.0.0.1`), owned by `node` and two `python` processes;
+- `ss` shows three listening sockets on `<CLINIC_IP>` (not `0.0.0.0`, not
+  `127.0.0.1`), owned by `node` and two `python` processes — plus a fourth,
+  `127.0.0.1:<WORKLIST_PORT>`, owned by the same `node` (the bridge's worklist
+  door; it must be on `127.0.0.1` and nowhere else);
+- the API log shows `Listening on https://<CLINIC_IP>:<API_PORT>`, a
+  `TLS certificate: SHA-256 …` line whose fingerprint is the one written down,
+  and `cookie Secure=true` — and no `WARNING` about the certificate;
+- the first `curl` answers `{"setup_required":…}`, the second `[]` or today's
+  patients;
 - the bridge logs show `listening on <CLINIC_IP>:11112` / `:11113` and **no**
   warning about an unset AE-title allowlist;
 - the API log shows the frontend directory, not "Frontend build not found";
@@ -225,7 +268,8 @@ Expected:
 
 Then, **from the other computer** (a test from this machine goes through
 loopback and proves nothing about the firewall): open
-`http://<CLINIC_IP>:<API_PORT>/` in the browser, and from the Mindray run the
+`https://<CLINIC_IP>:<API_PORT>/` in the browser (trust the certificate first:
+[`../tls/README.md`](../tls/README.md), step 4), and from the Mindray run the
 "Vérifier" (C-ECHO) of both DICOM service entries. Each produces a line in the
 corresponding bridge log. That only works once the firewall (below) is done —
 and the browser shows the sign-in page, usable once the accounts exist (step 9).
@@ -330,6 +374,9 @@ Notes:
   `<LAN_IFACE>` (`public` today). The rules then also apply on every other
   network that lands in that zone.
 - If the ports in `bridge.env` / `api.env` are changed, change them here too.
+- HTTPS changes nothing here: the API port is the same, it only speaks another
+  protocol. `<WORKLIST_PORT>` (3080) is bound to `127.0.0.1` and must **not**
+  get a rule.
 
 **Verify — runtime and permanent must both show the three rules:**
 
@@ -352,8 +399,8 @@ systemctl is-enabled firewalld                          # enabled
 1. `sudo reboot`. **Do not log in** on the clinic machine afterwards (this
    also proves the network and the services come up without a session).
 2. Wait two minutes.
-3. From the other computer: `http://<CLINIC_IP>:<API_PORT>/` opens and lists
-   the patients.
+3. From the other computer: `https://<CLINIC_IP>:<API_PORT>/` opens **without
+   a certificate warning** and lists the patients.
 4. From the Mindray: C-ECHO on the worklist entry and on the storage entry
    both succeed; a worklist query shows today's patients.
 5. From the other computer, the DICOM ports must be **closed**
@@ -453,7 +500,14 @@ Always begin with `systemctl status <unit>` and `journalctl -u <unit> -n 50`.
 | API: `[api-gateway] HOST… is not an address of this machine`; bridge: `OSError: [Errno 99] Cannot assign requested address`, restarting every few seconds | The machine does not hold `<CLINIC_IP>` (yet, or any more) | `ip -brief addr`. Address changed → DHCP reservation, step 5. Only at boot and it recovers alone → wait-online / per-user Wi-Fi, step 5 |
 | API: port already in use; bridge: `OSError: [Errno 98] Address already in use` | A copy started by hand is still running (`pnpm dev`, a terminal) | `sudo ss -tlnp \| grep <port>`, stop the other process |
 | Sign-in page says "Aucun compte n'existe encore"; API log says `No account exists yet` | No account in the database the service uses | Step 9. If accounts were created but with another `DATA_DIR`, the `Database: …` line of the command shows where they went |
-| Correct password, yet the sign-in page comes back / every page returns to "Connexion" | `SESSION_COOKIE_SECURE=true` while the app is opened over `http://` — the browser never sends the cookie back | Set it to `false` until HTTPS is in place, restart the API |
+| API: `Invalid configuration: TLS_CERT_FILE=… cannot be used: the file does not exist` (or `TLS_KEY_FILE=…`) | Step 6b not done, or a path in `api.env` is wrong | Step 6b |
+| API: `TLS_KEY_FILE=… is readable or writable by other accounts (mode 0640)` | The private key's mode is too loose | `sudo chmod 0400` it, owner `docdoppler:docdoppler` |
+| API: `TLS_KEY_FILE=… cannot be used: this account is not allowed to read it` | The key still belongs to `root` (fresh from `make-cert.sh`, or after a renewal) | `sudo chown docdoppler:docdoppler /etc/docdoppler/tls/docdoppler.key` |
+| API: `TLS_KEY_FILE=… is not the private key of the certificate` | `.crt` and `.key` from two different runs of `make-cert.sh` | Regenerate both (`--force`), redo the trust step on both computers |
+| API: `SESSION_COOKIE_SECURE=false while TLS_CERT_FILE / TLS_KEY_FILE are set`, or `SESSION_COOKIE_SECURE=true while the app is served over plain HTTP` | The cookie setting contradicts the TLS setting | Remove the `SESSION_COOKIE_SECURE` line (it follows TLS by itself) or make it agree |
+| API: `Port 3080 is already in use on 127.0.0.1` | Another program uses `<WORKLIST_PORT>` | Change `WORKLIST_HTTP_PORT` in `api.env` **and** `BRIDGE_WORKLIST_URL` in `bridge.env`, restart both |
+| Browser: "La connexion a été réinitialisée" / `ERR_EMPTY_RESPONSE` | The address was typed with `http://` — the port only speaks HTTPS | Use `https://`; fix the bookmark |
+| Browser: certificate warning on a computer that was set up | Expired certificate (`deploy/tls/show-cert.sh`), changed `<CLINIC_IP>`, a regenerated certificate — or somebody in the middle | Do not click through. `../tls/README.md`, "Renewal" |
 | "Trop de tentatives" at sign-in | Five wrong passwords: the account is locked for `LOGIN_LOCKOUT_MINUTES` | Wait, or `users.ts unlock <login>` (step 9) |
 | API: data directory "cannot be created/written", `EROFS` or `EACCES` | `DATA_DIR` is not the directory in `ReadWritePaths=`, or not owned by `docdoppler` | Make `api.env`, the unit and step 2 agree |
 | API: `ERR_PNPM_…`, or pnpm tries to download something and fails | pnpm does not satisfy `devEngines`, or `node_modules` is missing/incomplete | Install a matching pnpm system-wide; `pnpm install --frozen-lockfile` as `<ADMIN_USER>` |
@@ -462,7 +516,7 @@ Always begin with `systemctl status <unit>` and `journalctl -u <unit> -n 50`.
 | Bridge: `ValueError` naming an address at startup | Malformed entry in `BRIDGE_ALLOWED_CALLING_IPS`, or a `<PLACEHOLDER>` left in `bridge.env` | Fix `bridge.env`, restart |
 | Bridge: `ModuleNotFoundError: No module named 'pynetdicom'` or `dicom_bridge` | `.venv` incomplete or copied from elsewhere | Recreate it in place (step 3) |
 | Storage bridge stores nothing, log shows a write error / status `0xA700` | `BRIDGE_STORE_DIR` is not the directory in `ReadWritePaths=` | Make `bridge.env`, the two units and step 2 agree |
-| Worklist bridge runs, the Mindray's worklist is empty, log shows an HTTP/connection error | `BRIDGE_WORKLIST_URL` does not match the API's `HOST`/`PORT`, or the API is down | `systemctl status docdoppler-api`; see the comment in `bridge.env.example` |
+| Worklist bridge runs, the Mindray's worklist is empty, log shows an HTTP/connection error (404, connection refused, SSL/"wrong version" error) | `BRIDGE_WORKLIST_URL` does not match the API: with HTTPS it must be `http://127.0.0.1:<WORKLIST_PORT>/worklist` (the HTTPS port answers 404 on `/worklist` and does not speak plain HTTP); or the API is down | `systemctl status docdoppler-api`; see the comment in `bridge.env.example` |
 | Everything `active (running)`, bridges log **nothing** after `listening on …` | Firewall, or the Mindray points at an old address | [Firewall](#firewall); compare `<CLINIC_IP>` with the Mindray's service entries |
 | `Association REJECTED … address not in BRIDGE_ALLOWED_CALLING_IPS` | The scanner's address is not `<SCANNER_IP>` | The log line names the real one; fix it (and its reservation) |
 | A unit dies with `status=31/SYS` or the log shows `Operation not permitted` / `EPERM` right at startup | A sandboxing line is too strict for this Node/Python version | See below |
@@ -494,7 +548,9 @@ service; `/home` hidden; a private `/tmp`; no devices; files created `0600`;
 only IP and local sockets; and a packet filter (`IPAddressDeny=any` +
 `IPAddressAllow=` this machine and private LAN ranges) that makes it
 impossible for the processes to talk to the Internet. The purge has no network
-at all.
+at all. The HTTPS private key (`/etc/docdoppler/tls`) is readable by the API
+only: its mode keeps other accounts out, and `InaccessiblePaths=` hides the
+directory from the three bridge units, which run under the same account.
 
 `systemd-analyze security --offline=true` exposure scores (lower is better; a
 plain unit scores about 9.6): API **1.3**, worklist **1.2**, storage **1.2**,

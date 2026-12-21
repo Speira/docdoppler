@@ -145,7 +145,7 @@ Environment variables (all optional, shown with their defaults set in ./dicom_br
 
 - `BRIDGE_AE_TITLE` — AE title this SCP presents to callers (default `DOCDOPPLER`)
 - `BRIDGE_PORT` — port to listen on (default `11112`)
-- `BRIDGE_WORKLIST_URL` — the api-gateway worklist endpoint (default `http://localhost:3000/worklist`)
+- `BRIDGE_WORKLIST_URL` — the api-gateway worklist endpoint (default `http://localhost:3000/worklist`). Must use `localhost` or an IP address, never a machine name (the API refuses other `Host` values). When the API runs with HTTPS (`TLS_CERT_FILE`/`TLS_KEY_FILE`), `/worklist` is no longer on port 3000: point this at the loopback listener, `http://127.0.0.1:3080/worklist` (`WORKLIST_HTTP_PORT`)
 - `BRIDGE_BIND_HOST` — interface both SCPs listen on (default `0.0.0.0`, i.e. all interfaces). Set this to the clinic machine's specific LAN IP once known, so the SCP isn't also reachable over other interfaces (e.g. a laptop's Wi-Fi or VPN).
 - `BRIDGE_STORE_BIND_HOST` — listen address of the **storage** SCP only (default: whatever `BRIDGE_BIND_HOST` is). Only needed if the two SCPs must listen on different interfaces.
 - `BRIDGE_REQUIRE_CALLED_AET` — set to `1` to reject associations that don't address this SCP by `BRIDGE_AE_TITLE`. Default off (any called AE title accepted).

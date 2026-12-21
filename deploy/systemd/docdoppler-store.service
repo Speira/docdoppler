@@ -78,6 +78,9 @@ SystemCallErrorNumber=EPERM
 ReadWritePaths=/var/lib/docdoppler/received_sr
 # The SQLite database is none of this service's business.
 InaccessiblePaths=-/var/lib/docdoppler/db
+# The API's TLS private key lives in /etc/docdoppler/tls, owned by this same
+# account: hide it, this unit never needs it.
+InaccessiblePaths=-/etc/docdoppler/tls
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # Packet filter: private LAN ranges only (the scanner), never the Internet.
 IPAddressDeny=any

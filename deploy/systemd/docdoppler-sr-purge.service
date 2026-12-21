@@ -67,6 +67,9 @@ SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 ReadWritePaths=/var/lib/docdoppler/received_sr
 InaccessiblePaths=-/var/lib/docdoppler/db
+# The API's TLS private key lives in /etc/docdoppler/tls, owned by this same
+# account: hide it, this unit never needs it.
+InaccessiblePaths=-/etc/docdoppler/tls
 # Deleting files needs no network at all: the unit gets an empty network
 # namespace (loopback only) and may not even create an IP socket.
 PrivateNetwork=true

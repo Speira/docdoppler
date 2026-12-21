@@ -36,6 +36,13 @@ export type AppOptions = {
    * When omitted the app is API-only: no static files, no SPA fallback.
    */
   staticDir?: string;
+  /**
+   * False when the unprefixed, credential-less routes (`ROOT_POLICIES`, i.e.
+   * `/worklist` for the DICOM bridge) are served by the loopback-only listener
+   * instead (`worklist-app.ts`, when TLS is on): this app then answers 404 on
+   * those paths. Default true.
+   */
+  localMachineRoutes?: boolean;
   /** Session and lockout settings; defaults to `DEFAULT_AUTH_SETTINGS`. */
   auth?: Partial<AuthSettings>;
   /** Clock, in Unix milliseconds — replaced in tests to move time forward. */
@@ -175,7 +182,12 @@ export function createApp(db: Database.Database, options: AppOptions = {}): Expr
 
   // Credential-less, but only for a caller on this machine (the DICOM bridge).
   for (const mount of rootMounts(db)) {
-    app.use(mount.path, apiHeaders, createLocalMachineGate(deps, ROOT_POLICIES), mount.router);
+    if (options.localMachineRoutes === false) {
+      // Not on this listener: a JSON 404, never the SPA shell.
+      app.use(mount.path, apiHeaders, notFound);
+    } else {
+      app.use(mount.path, apiHeaders, createLocalMachineGate(deps, ROOT_POLICIES), mount.router);
+    }
   }
 
   if (options.staticDir !== undefined) mountFrontend(app, options.staticDir);
