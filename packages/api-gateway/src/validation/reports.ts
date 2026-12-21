@@ -4,11 +4,14 @@ import {
   MI_ARTERY_KEYS,
   MI_SIDES,
   SPECTRE_OPTIONS,
+  DERIVED_LABEL_MAX_LENGTH,
+  isValueSource,
   type MiArteryKey,
   type MiSide,
   type Spectre,
+  type ValueSource,
 } from "@speira-docdoppler/shared-labels";
-import type { ArteriesBySide } from "../db/arteries.js";
+import type { ArteriesInputBySide } from "../db/arteries.js";
 
 export type ReportValidationErrorCode =
   | "DOCTOR_NAME_REQUIRED"
@@ -16,7 +19,8 @@ export type ReportValidationErrorCode =
   | "EXAM_DATE_INVALID"
   | "REPORT_FIELD_INVALID"
   | "PRESSURE_OUT_OF_RANGE"
-  | "REPORT_PAGINATION_INVALID";
+  | "REPORT_PAGINATION_INVALID"
+  | "REPORT_REVISION_REQUIRED";
 
 export type ReportValidationResult<T> =
   | { valid: true; data: T }
@@ -74,11 +78,41 @@ function optionalSpectre(value: unknown): Spectre | "" | typeof INVALID {
     : INVALID;
 }
 
-function validateArteries(value: unknown): ArteriesBySide | typeof INVALID {
+// Where a derived value comes from. Absent = computed, which is what every
+// payload meant before the field existed.
+function optionalSource(value: unknown): ValueSource | undefined | typeof INVALID {
+  if (value === undefined || value === null) return undefined;
+  return isValueSource(value) ? value : INVALID;
+}
+
+// A label the doctor types in place of a derived one (aorta band, Flux): one
+// short line. "" clears the label.
+function optionalLabel(value: unknown): string | typeof INVALID {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") return INVALID;
+  if (value.trim().length > DERIVED_LABEL_MAX_LENGTH || /[\r\n]/.test(value)) return INVALID;
+  return value;
+}
+
+/**
+ * Upper bound for an IPS the doctor types instead of the computed one. Like
+ * PRESSURE_MAX_MMHG this is not a clinical threshold — it only refuses a value
+ * that cannot be a ratio of two pressures (a pressure typed in the IPS box).
+ */
+export const IPS_ENTERED_MAX = 10;
+
+function optionalEnteredIps(value: unknown): number | null | typeof INVALID {
+  const parsed = optionalNumber(value);
+  if (parsed === null || parsed === INVALID) return parsed;
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > IPS_ENTERED_MAX) return INVALID;
+  return parsed;
+}
+
+function validateArteries(value: unknown): ArteriesInputBySide | typeof INVALID {
   if (value === undefined || value === null) return {};
   if (typeof value !== "object" || Array.isArray(value)) return INVALID;
   const bySideInput = value as Record<string, unknown>;
-  const arteres: ArteriesBySide = {};
+  const arteres: ArteriesInputBySide = {};
 
   for (const sideKey of Object.keys(bySideInput)) {
     if (!(MI_SIDES as readonly string[]).includes(sideKey)) return INVALID;
@@ -98,9 +132,21 @@ function validateArteries(value: unknown): ArteriesBySide | typeof INVALID {
 
       const vsm = optionalNumber(entry.vsm);
       const spectre = optionalSpectre(entry.spectre);
-      if (vsm === INVALID || spectre === INVALID) return INVALID;
+      const fluxSource = optionalSource(entry.flux_source);
+      const flux = optionalLabel(entry.flux);
+      if (
+        vsm === INVALID ||
+        spectre === INVALID ||
+        fluxSource === INVALID ||
+        flux === INVALID
+      ) {
+        return INVALID;
+      }
 
-      (arteres[side] ??= {})[artery] = { vsm, spectre };
+      (arteres[side] ??= {})[artery] =
+        fluxSource === "entered"
+          ? { vsm, spectre, flux_source: "entered", flux }
+          : { vsm, spectre };
     }
   }
   return arteres;
@@ -137,10 +183,16 @@ export function validateCreateReport(
     aorte_anevrisme: optionalBoolean(aorte.anevrisme),
     aorte_anevrisme_diametre_mm: optionalNumber(aorte.anevrisme_diametre_mm),
     aorte_findings_text: optionalString(aorte.findings_text),
+    aorte_band_source: optionalSource(aorte.band_source),
+    aorte_band_entered: optionalLabel(aorte.band),
     mi_pression_cheville_droite: optionalPressure(mi.pression_cheville_droite),
     mi_pression_cheville_gauche: optionalPressure(mi.pression_cheville_gauche),
     mi_pression_bras_droit: optionalPressure(mi.pression_bras_droit),
     mi_pression_bras_gauche: optionalPressure(mi.pression_bras_gauche),
+    mi_ips_droit_source: optionalSource(mi.ips_droit_source),
+    mi_ips_droit_entered: optionalEnteredIps(mi.ips_droit),
+    mi_ips_gauche_source: optionalSource(mi.ips_gauche_source),
+    mi_ips_gauche_entered: optionalEnteredIps(mi.ips_gauche),
     mi_findings_text: optionalString(mi.findings_text),
     mi_arteres: validateArteries(mi.arteres),
     conclusion: optionalString(b.conclusion),
@@ -222,4 +274,17 @@ export function validateReportListQuery(
       offset: rawOffset ?? 0,
     },
   };
+}
+
+/**
+ * `POST /reports/:id/validate` must name the draft revision the doctor had on
+ * screen, so a draft changed in the meantime (another tab) is never validated
+ * unseen.
+ */
+export function validateRevision(body: unknown): ReportValidationResult<number> {
+  const revision = ((body ?? {}) as Record<string, unknown>).revision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
+    return { valid: false, error: "REPORT_REVISION_REQUIRED" };
+  }
+  return { valid: true, data: revision };
 }

@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   ChevronDown,
   Eye,
+  FilePen,
   FilePlus,
   FileText,
   LoaderCircle,
@@ -19,6 +20,7 @@ import { usePatientForm } from './usePatientForm'
 import { usePatientUnsavedGuard } from './usePatientUnsavedGuard'
 import type { LoadedPatient } from './PatientEditHelper'
 import { useCan } from '#/features/authFeatures/useSession'
+import { formatUtcTimestampFR } from '#/lib/date'
 import { apiErrorMessage } from '#/services/patient-service'
 import {
   reportApiErrorMessage,
@@ -333,6 +335,9 @@ function ReportHistory({
 
   // Only the doctor writes a report; the history itself is open to both roles.
   const canCreateReport = useCan('report.create')
+  const canEditDraft = useCan('report.editDraft')
+  // One draft per patient: while there is one, "new report" reopens it.
+  const hasDraft = reports.some((report) => report.status === 'draft')
   const hasMore = PatientEditHelper.hasMoreReports(reports.length, total)
   const showPager = total > initialCount
 
@@ -382,8 +387,8 @@ function ReportHistory({
               to="/reports/$patientId"
               params={{ patientId: String(patientId) }}
             >
-              <FilePlus />
-              {t('Nouveau rapport')}
+              {hasDraft ? <FilePen /> : <FilePlus />}
+              {hasDraft ? t('Reprendre le brouillon') : t('Nouveau rapport')}
             </Link>
           </Button>
         )}
@@ -404,28 +409,59 @@ function ReportHistory({
               className="report-row flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
             >
               <div>
-                <p className="text-sm font-semibold tabular-nums">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-semibold tabular-nums">
                   {t('Examen du {{date}}', {
                     date: PatientListHelper.formatDate(report.exam_date),
                   })}
+                  <span
+                    className={
+                      report.status === 'validated'
+                        ? 'status-chip status-chip--ready'
+                        : 'status-chip status-chip--draft'
+                    }
+                  >
+                    {report.status === 'validated' ? t('Validé') : t('Brouillon')}
+                  </span>
                 </p>
                 <p className="row-meta text-xs tabular-nums">
-                  {t('Rédigé le {{date}}', {
-                    date: PatientEditHelper.formatReportDate(report.created_at),
-                  })}
+                  {report.status === 'validated' && report.validated_at
+                    ? t('Validé le {{date}} par {{name}}', {
+                        date: formatUtcTimestampFR(report.validated_at),
+                        name: report.validated_by_name ?? '—',
+                      })
+                    : t('Rédigé le {{date}} — en attente de validation par le médecin', {
+                        date: PatientEditHelper.formatReportDate(report.created_at),
+                      })}
                 </p>
               </div>
-              <Button asChild size="sm" variant="secondary">
-                <a
-                  href={reportService.reportPdfUrl(report.id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={t('Voir le rapport (nouvel onglet)')}
-                >
-                  <Eye />
-                  {t('Voir le rapport')}
-                </a>
-              </Button>
+              {report.status === 'validated' ? (
+                <Button asChild size="sm" variant="secondary">
+                  <a
+                    href={reportService.reportPdfUrl(report.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={t('Voir le rapport (nouvel onglet)')}
+                  >
+                    <Eye />
+                    {t('Voir le rapport')}
+                  </a>
+                </Button>
+              ) : (
+                // A draft has no PDF. The doctor reopens it (unless the file
+                // is archived, which freezes it); the secretary only sees it.
+                canEditDraft &&
+                !archived && (
+                  <Button asChild size="sm" variant="secondary">
+                    <Link
+                      to="/reports/$patientId"
+                      params={{ patientId: String(patientId) }}
+                    >
+                      <FilePen />
+                      {t('Reprendre le brouillon')}
+                    </Link>
+                  </Button>
+                )
+              )}
             </li>
           ))}
         </ul>

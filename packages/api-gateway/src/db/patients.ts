@@ -115,6 +115,9 @@ export interface LatestReportSummary {
   id: number;
   exam_date: string;
   created_at: string;
+  /** `draft` until the doctor validates it — only then is there a PDF to open. */
+  status: "draft" | "validated";
+  validated_at: string | null;
 }
 
 /** A patient as returned by the list: the row plus its latest report, if any. */
@@ -140,7 +143,9 @@ export function listPatients(
       `SELECT p.*,
               r.id         AS latest_report_id,
               r.exam_date  AS latest_report_exam_date,
-              r.created_at AS latest_report_created_at
+              r.created_at AS latest_report_created_at,
+              r.status     AS latest_report_status,
+              r.validated_at AS latest_report_validated_at
        FROM patients p
        LEFT JOIN reports r ON r.id = (
          SELECT id FROM reports
@@ -155,9 +160,18 @@ export function listPatients(
     latest_report_id: number | null;
     latest_report_exam_date: string | null;
     latest_report_created_at: string | null;
+    latest_report_status: "draft" | "validated" | null;
+    latest_report_validated_at: string | null;
   })[];
   return rows.map(
-    ({ latest_report_id, latest_report_exam_date, latest_report_created_at, ...patient }) => ({
+    ({
+      latest_report_id,
+      latest_report_exam_date,
+      latest_report_created_at,
+      latest_report_status,
+      latest_report_validated_at,
+      ...patient
+    }) => ({
       ...patient,
       latest_report:
         latest_report_id === null
@@ -166,6 +180,8 @@ export function listPatients(
               id: latest_report_id,
               exam_date: latest_report_exam_date as string,
               created_at: latest_report_created_at as string,
+              status: latest_report_status as "draft" | "validated",
+              validated_at: latest_report_validated_at,
             },
     }),
   );

@@ -11,6 +11,7 @@ import {
 } from "./reports.js";
 import type { CreateReportInput } from "./reports.js";
 import type { Spectre } from "@speira-docdoppler/shared-labels";
+import { createValidatedReport } from "../testing/reports.js";
 
 const MINIMAL_INPUT: CreateReportInput = {
   doctor_name: "Dr. Martin",
@@ -119,7 +120,7 @@ describe("reports data access", () => {
   it("lists a patient's reports newest first", () => {
     const db = createConnection(":memory:");
     const patient = makePatient(db);
-    const first = createReport(db, patient.id, MINIMAL_INPUT);
+    const first = createValidatedReport(db, patient.id, MINIMAL_INPUT);
     const second = createReport(db, patient.id, {
       ...MINIMAL_INPUT,
       doctor_name: "Dr. Leroy",
@@ -158,7 +159,12 @@ describe("reports data access", () => {
         gauche: { afs: { vsm: null, spectre: "monophasique" } },
       },
     });
-    expect(report.arteres.droite?.afc).toEqual({ vsm: 90, spectre: "triphasique" });
+    expect(report.arteres.droite?.afc).toEqual({
+      vsm: 90,
+      spectre: "triphasique",
+      flux: "laminaire",
+      flux_source: "computed",
+    });
     expect(getReport(db, report.id)?.arteres.gauche?.afs?.spectre).toBe("monophasique");
     expect(listReportsByPatient(db, patient.id)[0].arteres.droite?.afc?.vsm).toBe(90);
   });
@@ -183,7 +189,7 @@ describe("listReportSummaries", () => {
     const patient = makePatient(db);
     const ids = [];
     for (let i = 0; i < count; i += 1) {
-      ids.push(createReport(db, patient.id, MINIMAL_INPUT).id);
+      ids.push(createValidatedReport(db, patient.id, MINIMAL_INPUT).id);
     }
     return { patient, ids };
   }
@@ -203,6 +209,9 @@ describe("listReportSummaries", () => {
       "exam_date",
       "id",
       "patient_id",
+      "status",
+      "validated_at",
+      "validated_by_name",
     ]);
     expect(row).not.toHaveProperty("arteres");
     expect(row).not.toHaveProperty("tsa_findings_text");
@@ -258,7 +267,7 @@ describe("countReportsByPatient", () => {
   it("counts every report the patient has, not just the current page", () => {
     const db = createConnection(":memory:");
     const patient = makePatient(db);
-    for (let i = 0; i < 12; i += 1) createReport(db, patient.id, MINIMAL_INPUT);
+    for (let i = 0; i < 12; i += 1) createValidatedReport(db, patient.id, MINIMAL_INPUT);
 
     expect(countReportsByPatient(db, patient.id)).toBe(12);
     expect(listReportSummaries(db, patient.id, { limit: 10, offset: 0 })).toHaveLength(10);

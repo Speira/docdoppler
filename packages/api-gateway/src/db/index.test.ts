@@ -598,7 +598,11 @@ describe("upgrading a database created before the archive (2026-12-21)", () => {
         expect(report?.conclusion).toBe("Conclusion fictive");
         expect(report?.mi_ips_droit).toBe(0.86);
         expect(report?.arteres).toEqual({
-          droite: { afc: { vsm: 90, spectre: "triphasique" } },
+          // flux: written once by ensureReportLifecycle from the spectre, so a
+          // legacy report still prints the clause it printed before.
+          droite: {
+            afc: { vsm: 90, spectre: "triphasique", flux: "laminaire", flux_source: "computed" },
+          },
         });
         const riskFactors = db
           .prepare("SELECT diabetes FROM risk_factors WHERE patient_id = 1")

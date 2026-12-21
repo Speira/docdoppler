@@ -27,6 +27,13 @@ export const AUDIT_ACTIONS = [
   "REPORT_LIST",
   "REPORT_CREATE",
   "REPORT_PDF",
+  // Draft lifecycle: REPORT_CREATE is the creation of a draft; then each
+  // reopening, each save, each watermarked preview and the validation itself.
+  // REPORT_PDF is a download of the issued (validated) document.
+  "REPORT_READ",
+  "REPORT_UPDATE",
+  "REPORT_DRAFT_PDF",
+  "REPORT_VALIDATE",
   // Clinic settings
   "SETTINGS_UPDATE",
   // Worklist (the scanner's list of the day)

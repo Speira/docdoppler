@@ -8,7 +8,18 @@ function foldAccents(value: string): string {
   return value.normalize('NFD').replace(COMBINING_DIACRITICS, '').toLowerCase()
 }
 
-export type PatientWithReportStatus = PatientRecord & { latestReportId: number | null }
+/**
+ * `latestReportId` is the patient's most recent report, whatever its state;
+ * `latestReportStatus` says whether that report is still a draft (no PDF yet)
+ * or validated (its PDF can be opened). Null together when there is none.
+ */
+export type PatientWithReportStatus = PatientRecord & {
+  latestReportId: number | null
+  latestReportStatus: 'draft' | 'validated' | null
+}
+
+/** What the list's chip says about a patient's latest report. */
+export type ReportChipState = 'none' | 'draft' | 'validated'
 
 /**
  * The list's one filter control. `all`/`with`/`without` narrow the active
@@ -57,7 +68,21 @@ export class PatientListHelper {
     return patients.map(({ latest_report, ...patient }) => ({
       ...patient,
       latestReportId: latest_report?.id ?? null,
+      latestReportStatus: latest_report?.status ?? null,
     }))
+  }
+
+  static reportChipState(
+    patient: Pick<PatientWithReportStatus, 'latestReportStatus'>,
+  ): ReportChipState {
+    return patient.latestReportStatus ?? 'none'
+  }
+
+  /** The latest report's PDF can be opened only once it is validated. */
+  static viewableReportId(
+    patient: Pick<PatientWithReportStatus, 'latestReportId' | 'latestReportStatus'>,
+  ): number | null {
+    return patient.latestReportStatus === 'validated' ? patient.latestReportId : null
   }
 
   static filterPatients<T extends PatientRecord>(patients: T[], query: string): T[] {

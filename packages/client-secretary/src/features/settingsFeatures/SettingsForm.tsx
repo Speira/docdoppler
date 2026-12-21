@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { SettingsHelper } from './SettingsHelper'
 import { useSettingsForm } from './useSettingsForm'
 import type { SettingsFormApi } from './useSettingsForm'
-import type { SettingsFormValues } from './types'
+import type { SettingsSwitchName, SettingsTextFieldName } from './types'
 import { useCan } from '#/features/authFeatures/useSession'
 import { settingsApiErrorMessage } from '#/services/settings-service'
 import type { ClinicSettingsRecord } from '#/services/settings-service'
@@ -14,6 +14,7 @@ import { Button } from '#/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card'
 import { Input } from '#/components/ui/input'
 import { Label } from '#/components/ui/label'
+import { Switch } from '#/components/ui/switch'
 
 function fieldErrorMessage(errors: unknown[]): string {
   return errors
@@ -28,7 +29,7 @@ function TextField({
   type = 'text',
 }: {
   form: SettingsFormApi
-  name: keyof SettingsFormValues
+  name: SettingsTextFieldName
   label: string
   type?: string
 }) {
@@ -53,6 +54,48 @@ function TextField({
               {fieldErrorMessage(field.state.meta.errors)}
             </p>
           )}
+        </div>
+      )}
+    </form.Field>
+  )
+}
+
+// One of the three report switches: a labelled toggle with a sentence saying
+// exactly what turning it off removes.
+function SwitchField({
+  form,
+  name,
+  label,
+  description,
+}: {
+  form: SettingsFormApi
+  name: SettingsSwitchName
+  label: string
+  description: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <form.Field name={name}>
+      {(field) => (
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <Label htmlFor={field.name}>{t(label)}</Label>
+            <p
+              id={`${field.name}-description`}
+              className="mt-1 text-sm text-muted-foreground"
+            >
+              {t(description)}
+            </p>
+          </div>
+          <Switch
+            id={field.name}
+            name={field.name}
+            checked={field.state.value}
+            onCheckedChange={(checked) => field.handleChange(checked)}
+            onBlur={field.handleBlur}
+            aria-describedby={`${field.name}-description`}
+            className="mt-0.5"
+          />
         </div>
       )}
     </form.Field>
@@ -174,6 +217,39 @@ function SettingsFormView({
                   label="Caractéristiques de l’appareil"
                 />
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-primary">
+                {t('Valeurs proposées dans les comptes rendus')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <p className="text-sm text-muted-foreground">
+                {t(
+                  'Le logiciel peut proposer certaines mentions à partir de ce que vous saisissez. Une proposition reste modifiable sur chaque compte rendu et n’est imprimée qu’après votre validation. Ces réglages s’appliquent aux brouillons et aux prochains comptes rendus ; un compte rendu déjà validé ne change pas.',
+                )}
+              </p>
+              <SwitchField
+                form={form}
+                name="propose_aorte_band"
+                label="Proposer la qualification du diamètre aortique"
+                description="« Normal », « Ectasie » ou « Anévrisme », d’après le diamètre saisi. Désactivé : aucune qualification n’est proposée ; vous pouvez toujours en saisir une."
+              />
+              <SwitchField
+                form={form}
+                name="propose_flux"
+                label="Proposer la mention du flux d’après le spectre"
+                description="« laminaire » pour un spectre triphasique, « amortie » pour un spectre monophasique. Désactivé : aucune mention de flux n’est proposée ; vous pouvez toujours en saisir une."
+              />
+              <SwitchField
+                form={form}
+                name="print_reference_notes"
+                label="Imprimer les « Repères »"
+                description="Rappel des valeurs seuils (texte fixe) sous chaque région du compte rendu. Désactivé : ces rappels ne sont plus imprimés."
+              />
             </CardContent>
           </Card>
         </fieldset>

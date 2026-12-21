@@ -1,5 +1,9 @@
 import { isValidIsoDate } from "./patients.js";
-import type { UpdateClinicSettingsInput } from "../db/settings.js";
+import {
+  SETTINGS_SWITCHES,
+  type SettingsSwitch,
+  type UpdateClinicSettingsInput,
+} from "../db/settings.js";
 
 export type SettingsValidationErrorCode =
   | "SETTINGS_FIELD_INVALID"
@@ -52,14 +56,24 @@ export function validateUpdateSettings(
     mindrayServiceDate = b.mindray_service_date;
   }
 
+  // The three switches are optional: absent leaves the stored value alone, so
+  // a client written before they existed cannot flip them by omission.
+  const switches: Partial<Record<SettingsSwitch, boolean>> = {};
+  for (const name of SETTINGS_SWITCHES) {
+    const value = b[name];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") {
+      return { valid: false, error: "SETTINGS_FIELD_INVALID" };
+    }
+    switches[name] = value;
+  }
+
   return {
     valid: true,
     data: {
-      ...(fields as Record<
-        Exclude<keyof UpdateClinicSettingsInput, "mindray_service_date">,
-        string
-      >),
+      ...(fields as Record<keyof typeof fields, string>),
       mindray_service_date: mindrayServiceDate,
+      ...switches,
     },
   };
 }

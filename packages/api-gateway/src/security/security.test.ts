@@ -131,6 +131,8 @@ describe("security headers", () => {
     const report = await doctor
       .post(`/api/patients/${patient.body.id}/reports`)
       .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
+    // A PDF exists only for a validated report.
+    await doctor.post(`/api/reports/${report.body.id}/validate`).send({ revision: 1 });
     const pdf = await doctor.get(`/api/reports/${report.body.id}/pdf`);
     expect(pdf.status).toBe(200);
     expect(pdf.headers["cache-control"]).toBe("no-store");
@@ -283,6 +285,7 @@ describe("log hygiene (roadmap B4, API half)", () => {
       })
     ).body;
     await call("get", `/api/patients/${patient.id}/reports`);
+    await call("post", `/api/reports/${report.id}/validate`).send({ revision: 1 });
     const pdf = await call("get", `/api/reports/${report.id}/pdf`);
     expect(pdf.status).toBe(200);
     await call("get", "/api/worklist?date=2026-08-13");

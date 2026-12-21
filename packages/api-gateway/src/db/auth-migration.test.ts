@@ -78,11 +78,13 @@ describe("upgrading a database created before accounts and the audit log", () =>
             "patients_no_delete",
           ]),
         );
+        // toMatchObject: later migrations add columns (archive, report
+        // lifecycle); every value that existed is still there, unchanged.
         expect(
           ["patients", "risk_factors", "reports", "clinic_settings"].map((table) =>
             db.prepare(`SELECT * FROM ${table}`).all(),
           ),
-        ).toEqual(snapshot);
+        ).toMatchObject(snapshot);
         expect(db.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 0 });
         expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log").get()).toEqual({ n: 0 });
         expect(db.pragma("foreign_key_check")).toEqual([]);

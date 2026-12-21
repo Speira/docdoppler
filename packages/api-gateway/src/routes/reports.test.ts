@@ -4,6 +4,7 @@ import type { Express } from "express";
 import { createConnection } from "../db/index.js";
 import { createApp } from "../app.js";
 import { signedIn } from "../testing/auth.js";
+import { validateForTest } from "../testing/reports.js";
 
 describe("patient reports routes", () => {
   let db: Database.Database;
@@ -186,6 +187,8 @@ describe("patient reports routes", () => {
       expect(response.body.arteres.droite.afc).toEqual({
         vsm: 90,
         spectre: "triphasique",
+        flux: "laminaire",
+        flux_source: "computed",
       });
     });
 
@@ -211,15 +214,18 @@ describe("patient reports routes", () => {
           .post(`/api/patients/${patientId}/reports`)
           .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
         ids.push(response.body.id);
+        // One draft per patient: validate before starting the next.
+        validateForTest(db, response.body.id);
       }
       return ids;
     }
 
     it("lists a patient's reports newest first", async () => {
       const patient = await createTestPatient();
-      await signedIn(app, db)
+      const first = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
+      validateForTest(db, first.body.id);
       const second = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ doctor_name: "Dr. Leroy", exam_date: "2026-08-14" });
@@ -257,6 +263,9 @@ describe("patient reports routes", () => {
         "exam_date",
         "id",
         "patient_id",
+        "status",
+        "validated_at",
+        "validated_by_name",
       ]);
     });
 
@@ -343,7 +352,11 @@ describe("GET /reports/:id/pdf", () => {
     const reportResponse = await signedIn(app, db)
       .post(`/api/patients/${patientResponse.body.id}/reports`)
       .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
-    return reportResponse.body;
+    // Only a validated report has a PDF to download.
+    const validated = await signedIn(app, db)
+      .post(`/api/reports/${reportResponse.body.id}/validate`)
+      .send({ revision: reportResponse.body.revision });
+    return validated.body;
   }
 
   it("streams a PDF for an existing report", async () => {

@@ -79,31 +79,49 @@ runtime-only.
 
 ### Progress (2026-12-21, branch `feat/production-readiness`)
 
-Nothing below has been checked in a running browser, installed as a service, or
-tried against the ME8 unless stated.
+All code tasks of Stage 1 are written and their automated tests pass (API 803,
+frontend 211, shared-labels 19, bridge 137, scrub-sr 31, backup 37 checks).
+**None of it has been checked in a running browser, installed as a service, or
+tried against the ME8** — that is tracks E1 and the hand-check lists below.
 
 | Task | State | What is left |
 |---|---|---|
-| A0 | Done — ground rules in `CLAUDE.md` | — |
-| A4 | Built, 31 tests on synthetic data (`tools/scrub-sr/`) | First run on a real SR, on the clinic machine. Decide whether in-tree `Subject Age` / `Subject Sex` may stay in a shared sample |
-| A5 | Done: `pnpm build && pnpm start` serves the SPA and the API (under `/api`) from one process; `HOST`/`PORT`/`DATA_DIR`/`DB_PATH`/`STATIC_DIR` | Hand check in a browser from the second computer (hard reload on deep URLs, redirects, PDF links) |
-| A6 | Units, env examples, permanent firewall procedure in `deploy/systemd/` — statically verified only | First real install; fill the placeholders; DHCP reservations for laptop, second PC and ME8; open the API port to the second PC only while there is no auth |
-| A9 | `deploy/README.md` (update, rollback) | Choose git vs archive as the update channel |
-| B3 | Bind address, CORS removed, JSON 404 for unknown `/api/*` | Auth rate limit, security headers, error handler (with B1) |
-| B4 | Bridge half done, with a test | API half — with B2. `DEBUG` still prints identities by design; units pin `INFO` |
-| B5 | Source-IP allowlist, `BRIDGE_STORE_BIND_HOST`, rejection log line — loopback-tested only | On-site validation (in `packages/dicom-bridge/checklist.md`); topology in `docs/architecture.md` |
-| B6 | Scripts + 37-check test in `deploy/backup/` (GnuPG) | Key custody, disk rotation, failure alerting, one restore of a real backup with the real key |
-| B8 | Received SRs written 0600/0700; opt-in purge `python -m dicom_bridge.purge_sr` (`BRIDGE_SR_RETENTION_DAYS`, unset = off) + daily timer | On the clinic machine: `--fix-permissions` once; copy the parser's samples out before enabling the purge; confirm the period with the doctor (90 days suggested) |
-| C1 | French draft in `docs/compliance/intended-purpose.md` | Not signable until F3 is closed; doctor review |
-| C2 | `docs/compliance/feature-classification.md` | Keep in step with C3/F3/F4 |
-| D7 | `docs/compliance/data-inventory.md` drafted | Legal-basis column (practice/PRO); doctor review |
-| F1 | Done: delete replaced by archive/restore; `BEFORE DELETE` triggers refuse any delete on patients, risk factors, reports, artery rows; archived patients are read-only and absent from the worklist | Hand check of the archive screens. Removing a test patient by hand now needs the triggers dropped first (API README) |
-| F5 | Done: pressures must be > 0 and ≤ 400 mmHg (API and form); `computeIps` never returns Infinity/NaN | — |
-| F7 | Open | Decide what happens to a patient's raw SRs on archive (today: nothing; the purge removes them by age) |
-| F8 | Done (README warning, units pin `INFO`) | — |
+| A0 | Done | — |
+| A4 | Built (`tools/scrub-sr/`), synthetic data only | First run on a real SR, on the clinic machine; decide on in-tree `Subject Age`/`Subject Sex` |
+| A5 | Done: one process serves the SPA and `/api` | Browser check from the second computer |
+| A6 | Units, env examples, firewall procedure (`deploy/systemd/`) — statically verified | First real install; placeholders; DHCP reservations; system-wide Node + pnpm ≥ 11.17 |
+| A9 | `deploy/README.md` | Choose git vs archive as update channel |
+| B1 | Done: sessions, scrypt, lockout, two roles, central policy table, `users` CLI | Create the two accounts on site; browser check of login, expiry dialog, role-hidden actions |
+| B2 | Done: append-only `audit_log`, `audit tail` CLI | Decide retention of the audit log (none implemented) |
+| B3 | Done: bind address, no CORS, CSRF origin check, headers + hash-based CSP, error handler | CSP check in a real browser console |
+| B4 | Done on both sides, with tests | `DEBUG` on the bridge still prints identities by design |
+| B5 | Allowlist + bind options, loopback-tested | On-site validation (checklist); topology section in `docs/architecture.md` |
+| B6 | Scripts + test (`deploy/backup/`) | Key custody, disk rotation, failure alerting, one real restore |
+| B7 | No delete path remains (F1); issued PDFs are frozen (F2) | Written retention period (DR/PRO); amendment ("rectificatif") workflow not built |
+| B8 | Done: 0600/0700, opt-in purge + timer | `--fix-permissions` once on site; copy parser samples before enabling; confirm period |
+| B9 | Open | `pnpm audit`, pin the `latest` TanStack specifiers |
+| B10 | Open | Patient-data export (JSON + PDFs) for access requests |
+| HTTPS | Done: self-signed certificate, loopback worklist listener (`deploy/tls/`) | Generate the certificate on site; trust it on both computers (Firefox/Windows steps untested; `--no-name-constraints` is the fallback) |
+| C1 | French draft updated with what is now modifiable and a "limites" list | Doctor review and signature |
+| C2 | Updated for provenance and switches | Keep in step |
+| C3 | Done: IPS, aorta band, Flux shown as "calculé" before saving, overridable, stored with provenance; three switches in Paramètres | Defaults to confirm with the doctor. Not overridable per report: Repères text (on/off only), unit, title and fallback sentences, risk-factor wording, TECHNIQUE structure |
+| C4 | Done: draft → validated, doctor-only, immutable by trigger, audited | Browser check of the builder and the validation dialog |
+| D7 | Data inventory updated (accounts, sessions, audit log, stored PDFs) | Legal-basis column; doctor review |
+| F1 | Done: archive/restore, delete refused by triggers | Browser check |
+| F2 | Done: PDF generated once at validation and stored | — |
+| F3 | Done (see C3) | — |
+| F4 | **Open — doctor**: aorta note says "25 à 29 / > 30", code labels 29–30 Ectasie and 30 Anévrisme | Doctor states the boundaries; note and code made to agree |
+| F5 | Done | — |
+| F6 | **Open — doctor**: print raw pressures? | — |
+| F7 | Open | What happens to a patient's raw SRs on archive |
+| F8 | Done | — |
+| F9 | **Open — doctor**: patient name in PDF file name and metadata | — |
+| Review | Fixed: login race, worklist DNS rebinding, fail-open sign-out | Residual: any local non-browser process can read `/worklist`; a shared secret needs a bridge change |
 
-Next: B1 accounts and roles, B2 audit log (hook ready in `changeArchiveState`),
-C3/C4/F2/F3 validation step with a frozen PDF. Then F4, F6, F9 need the doctor.
+Consequences of the validation step to know before the pilot: every report that
+existed before the upgrade is now a draft with no downloadable PDF until the
+doctor validates it; the secretary cannot open drafts; a draft counts as "avec
+rapport" in the list.
 
 ### Track A — Containment and install
 

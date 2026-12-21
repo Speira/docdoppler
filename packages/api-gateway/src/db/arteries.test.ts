@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureNoDeleteTriggers } from "./index.js";
-import { insertArteries, getArteriesForReport, getArteriesForReports } from "./arteries.js";
+import { saveArteries, getArteriesForReport, getArteriesForReports } from "./arteries.js";
 import type { Spectre } from "@speira-docdoppler/shared-labels";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,26 +25,60 @@ function makeDb(): Database.Database {
 describe("report arteries", () => {
   it("round-trips what was entered, keyed by side and artery", () => {
     const db = makeDb();
-    insertArteries(db, 1, {
+    saveArteries(db, 1, {
       droite: {
-        afc: { vsm: 90, spectre: "triphasique" },
-        afs: { vsm: null, spectre: "monophasique" },
+        afc: { vsm: 90, spectre: "triphasique", flux: "laminaire", flux_source: "computed" },
+        afs: { vsm: null, spectre: "monophasique", flux: "", flux_source: "entered" },
       },
     });
     expect(getArteriesForReport(db, 1)).toEqual({
       droite: {
-        afc: { vsm: 90, spectre: "triphasique" },
-        afs: { vsm: null, spectre: "monophasique" },
+        afc: { vsm: 90, spectre: "triphasique", flux: "laminaire", flux_source: "computed" },
+        afs: { vsm: null, spectre: "monophasique", flux: "", flux_source: "entered" },
       },
     });
   });
 
+  it("empties — never deletes — the row of an artery cleared while editing a draft", () => {
+    const db = makeDb();
+    ensureNoDeleteTriggers(db);
+    saveArteries(db, 1, {
+      droite: {
+        afc: { vsm: 90, spectre: "triphasique", flux: "laminaire", flux_source: "computed" },
+        afs: { vsm: null, spectre: "diphasique", flux: "", flux_source: "computed" },
+      },
+    });
+    saveArteries(db, 1, {
+      droite: {
+        afc: { vsm: 85, spectre: "monophasique", flux: "amortie", flux_source: "computed" },
+      },
+    });
+    expect(getArteriesForReport(db, 1)).toEqual({
+      droite: {
+        afc: { vsm: 85, spectre: "monophasique", flux: "amortie", flux_source: "computed" },
+      },
+    });
+    expect(getArteriesForReports(db, [1]).get(1)?.droite?.afs).toBeUndefined();
+    // The cleared artery's row is still there, empty.
+    expect(
+      db.prepare("SELECT vsm, spectre, flux FROM report_arteries WHERE artery = 'afs'").get(),
+    ).toEqual({ vsm: null, spectre: "", flux: "" });
+  });
+
+  it("keeps an artery that only carries a Flux the doctor typed", () => {
+    const db = makeDb();
+    saveArteries(db, 1, {
+      gauche: { poplitee: { vsm: null, spectre: "", flux: "turbulent", flux_source: "entered" } },
+    });
+    expect(getArteriesForReport(db, 1).gauche?.poplitee?.flux).toBe("turbulent");
+  });
+
   it("writes no row for an artery with neither spectre nor vsm", () => {
     const db = makeDb();
-    insertArteries(db, 1, {
+    saveArteries(db, 1, {
       droite: {
-        afc: { vsm: null, spectre: "triphasique" },
-        poplitee: { vsm: null, spectre: "" },
+        afc: { vsm: null, spectre: "triphasique", flux: "", flux_source: "computed" },
+        poplitee: { vsm: null, spectre: "", flux: "", flux_source: "computed" },
       },
     });
     const count = db
@@ -62,7 +96,7 @@ describe("report arteries", () => {
   it("keeps its rows: neither the patient, the report nor the row can be deleted", () => {
     const db = makeDb();
     ensureNoDeleteTriggers(db);
-    insertArteries(db, 1, { droite: { afc: { vsm: null, spectre: "triphasique" } } });
+    saveArteries(db, 1, { droite: { afc: { vsm: null, spectre: "triphasique", flux: "", flux_source: "computed" } } });
     expect(() => db.prepare("DELETE FROM patients WHERE id = 1").run()).toThrow(
       /never deleted/,
     );
@@ -83,7 +117,7 @@ describe("report arteries", () => {
     expect(() =>
       // Deliberately outside the Spectre union — exercises the DB's own
       // CHECK constraint, not the (separate) request-level validation.
-      insertArteries(db, 1, { droite: { afc: { vsm: null, spectre: "bruit" as Spectre } } }),
+      saveArteries(db, 1, { droite: { afc: { vsm: null, spectre: "bruit" as Spectre, flux: "", flux_source: "computed" } } }),
     ).toThrow();
   });
 
@@ -92,8 +126,8 @@ describe("report arteries", () => {
     db.prepare(
       "INSERT INTO reports (id, patient_id, doctor_name, exam_date) VALUES (2, 1, 'Dr Martin', '2026-08-14')",
     ).run();
-    insertArteries(db, 1, { droite: { afc: { vsm: null, spectre: "triphasique" } } });
-    insertArteries(db, 2, { gauche: { afs: { vsm: null, spectre: "diphasique" } } });
+    saveArteries(db, 1, { droite: { afc: { vsm: null, spectre: "triphasique", flux: "", flux_source: "computed" } } });
+    saveArteries(db, 2, { gauche: { afs: { vsm: null, spectre: "diphasique", flux: "", flux_source: "computed" } } });
     const grouped = getArteriesForReports(db, [1, 2]);
     expect(grouped.get(1)?.droite?.afc?.spectre).toBe("triphasique");
     expect(grouped.get(2)?.gauche?.afs?.spectre).toBe("diphasique");

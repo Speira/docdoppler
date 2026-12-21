@@ -4,6 +4,7 @@ import type { Express } from "express";
 import { createConnection } from "../db/index.js";
 import { createApp } from "../app.js";
 import { signedIn } from "../testing/auth.js";
+import { validateForTest } from "../testing/reports.js";
 
 describe("patients routes", () => {
   let db: Database.Database;
@@ -95,12 +96,13 @@ describe("patients routes", () => {
       ).toEqual(["Durand", "Martin"]);
     });
 
-    const addReport = async (patientId: number, examDate: string) =>
-      (
-        await signedIn(app, db)
-          .post(`/api/patients/${patientId}/reports`)
-          .send({ doctor_name: "Dr Martin", exam_date: examDate })
-      ).body as { id: number; created_at: string };
+    // Validated at once: a patient holds one draft at a time.
+    const addReport = async (patientId: number, examDate: string) => {
+      const created = await signedIn(app, db)
+        .post(`/api/patients/${patientId}/reports`)
+        .send({ doctor_name: "Dr Martin", exam_date: examDate });
+      return validateForTest(db, created.body.id);
+    };
 
     it("returns each patient with its latest report, null when there is none", async () => {
       const withReports = await createJean();
@@ -116,7 +118,13 @@ describe("patients routes", () => {
       expect(response.body).toEqual([
         {
           ...withReports,
-          latest_report: { id: newer.id, exam_date: "2026-09-01", created_at: newer.created_at },
+          latest_report: {
+            id: newer.id,
+            exam_date: "2026-09-01",
+            created_at: newer.created_at,
+            status: "validated",
+            validated_at: newer.validated_at,
+          },
         },
         { ...without, latest_report: null },
       ]);
@@ -132,6 +140,7 @@ describe("patients routes", () => {
         "INSERT INTO reports (patient_id, doctor_name, exam_date, created_at) VALUES (?, 'Dr Martin', '2026-10-01', '2999-01-01 00:00:00')",
       ).run(patient.id);
       const future = db.prepare("SELECT MAX(id) AS id FROM reports").get() as { id: number };
+      validateForTest(db, future.id);
       db.prepare(
         "INSERT INTO reports (patient_id, doctor_name, exam_date, created_at) VALUES (?, 'Dr Martin', '2026-07-01', '2000-01-01 00:00:00')",
       ).run(patient.id);
@@ -144,6 +153,8 @@ describe("patients routes", () => {
         id: future.id,
         exam_date: "2026-10-01",
         created_at: "2999-01-01 00:00:00",
+        status: "validated",
+        validated_at: expect.any(String),
       });
       expect(history.body.items[0].id).toBe(future.id);
     });
@@ -163,7 +174,16 @@ describe("patients routes", () => {
           p.latest_report,
         ]),
       ).toEqual([
-        [patient.id, { id: report.id, exam_date: "2026-08-13", created_at: report.created_at }],
+        [
+          patient.id,
+          {
+            id: report.id,
+            exam_date: "2026-08-13",
+            created_at: report.created_at,
+            status: "validated",
+            validated_at: report.validated_at,
+          },
+        ],
         [bare.id, null],
       ]);
     });
@@ -400,6 +420,7 @@ describe("patients routes", () => {
           },
         });
       expect(report.status).toBe(201);
+      validateForTest(db, report.body.id);
       const before = rowCounts();
       expect(before).toEqual({ patients: 1, risk_factors: 1, reports: 1, report_arteries: 1 });
 
@@ -493,6 +514,7 @@ describe("patients routes", () => {
       const report = await signedIn(app, db)
         .post(`/api/patients/${patient.id}/reports`)
         .send({ doctor_name: "Dr. Martin", exam_date: "2026-08-13" });
+      validateForTest(db, report.body.id);
       await signedIn(app, db).post(`/api/patients/${patient.id}/archive`);
 
       const file = await signedIn(app, db).get(`/api/patients/${patient.id}`);

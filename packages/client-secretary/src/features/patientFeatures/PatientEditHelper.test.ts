@@ -136,6 +136,9 @@ function summary(id: number): ReportSummary {
     patient_id: 1,
     exam_date: '2026-08-25',
     created_at: '2026-08-25T00:00:00.000Z',
+    status: 'validated',
+    validated_at: '2026-08-25 10:05:00',
+    validated_by_name: 'Dr Test',
   }
 }
 

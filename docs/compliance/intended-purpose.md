@@ -47,15 +47,40 @@ Les autres valeurs (IMT, rapport ACI/ACC, vitesses, spectres, pressions,
 constatations, conclusion) sont saisies par le médecin et reproduites telles
 quelles.
 
-**Point à régler avant signature.** Dans la version actuelle du logiciel, l'IPS,
-la qualification du diamètre aortique, la mention du flux et les « Repères » ne
-peuvent pas être modifiés ni retirés par le médecin ; la qualification
-aortique et le flux n'apparaissent que sur le PDF, et un compte rendu
-enregistré ne peut pas être corrigé (il faut en créer un nouveau). Le principe
-énoncé à la section 2 ne sera donc pleinement vrai qu'une fois les évolutions
-prévues réalisées (valeurs marquées « calculé » et modifiables, étape de
-validation par le médecin). D'ici là, le médecin vérifie ces valeurs sur le PDF
-avant de le remettre.
+**Ce que le médecin voit et peut modifier (état au 21 décembre 2026).**
+
+- L'IPS, la qualification du diamètre aortique et la mention du flux
+  (points 1 à 3) sont affichés dans le formulaire dès la saisie, avec la
+  mention « calculé ». Pour chaque compte rendu, le médecin peut remplacer
+  chacune de ces valeurs par la sienne, ou la retirer. Une valeur ainsi saisie
+  n'est plus recalculée par le logiciel ; si le calcul donne un autre résultat,
+  le formulaire le signale et propose de le reprendre. Le compte rendu imprime
+  la valeur retenue, sans la mention « calculé ».
+- Le cabinet peut désactiver, dans les paramètres, la proposition de
+  qualification aortique, la proposition de flux et l'impression des
+  « Repères ».
+- Un compte rendu reste un **brouillon** tant que le médecin ne l'a pas
+  **validé**. Un brouillon ne produit qu'un aperçu portant la mention
+  « BROUILLON — non validé » sur chaque page, accessible au seul médecin. La
+  validation est réservée au médecin ; elle récapitule les valeurs calculées et
+  saisies, enregistre son nom, la date et l'heure, et établit le PDF, qui est
+  alors conservé tel quel : les modifications ultérieures de la fiche du
+  patient ou des paramètres ne le changent pas.
+
+**Limites à connaître avant signature.**
+
+- Les « Repères » (point 4) ne peuvent être qu'imprimés ou non, pour tous les
+  comptes rendus du cabinet : leur texte n'est pas modifiable et le choix ne se
+  fait pas compte rendu par compte rendu.
+- La ligne « Bilan vasculaire » (point 5) suit les antécédents cochés sur la
+  fiche du patient ; sa formulation et son ordre sont fixes. Les mentions de
+  mise en forme (point 7) ne sont pas modifiables compte rendu par compte
+  rendu. Le médecin les voit dans l'aperçu avant de valider.
+- Un compte rendu validé ne peut plus être modifié ni supprimé. Il n'existe pas
+  encore de procédure de rectification dans le logiciel : une correction passe
+  par un nouveau compte rendu, l'ancien restant consultable.
+- Les comptes rendus enregistrés avant la mise en place de la validation sont
+  tous à l'état de brouillon : aucun n'est réputé validé par le logiciel.
 
 ## 4. Évolution prévue, non réalisée
 

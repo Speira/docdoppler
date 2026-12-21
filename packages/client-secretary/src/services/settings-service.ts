@@ -12,6 +12,12 @@ export interface ClinicSettingsRecord {
   mindray_service_date: string | null
   mindray_characteristics: string
   updated_at: string
+  /** 1 = propose the aorta band from the diameter. */
+  propose_aorte_band: 0 | 1
+  /** 1 = propose the Flux clause from the spectre. */
+  propose_flux: 0 | 1
+  /** 1 = print the "Repères" reference notes on the report. */
+  print_reference_notes: 0 | 1
 }
 
 export interface UpdateSettingsInput {
@@ -22,6 +28,9 @@ export interface UpdateSettingsInput {
   address: string
   mindray_service_date: string | null
   mindray_characteristics: string
+  propose_aorte_band: boolean
+  propose_flux: boolean
+  print_reference_notes: boolean
 }
 
 export type SettingsApiErrorCode =

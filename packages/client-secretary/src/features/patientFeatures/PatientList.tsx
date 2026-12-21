@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   Eye,
+  FilePen,
   FilePlus,
   Search,
   SearchX,
@@ -20,6 +21,7 @@ import type {
   ExamDaySection,
   PatientListEmptyState,
   PatientWithReportStatus,
+  ReportChipState,
   ReportStatusFilter,
 } from './PatientListHelper'
 import { apiErrorMessage } from '#/services/patient-service'
@@ -337,16 +339,18 @@ function PatientRow({
   onRestore: (patient: PatientWithReportStatus) => void
   t: Translate
 }) {
-  // Writing a report is the doctor's action; the secretary still opens the
-  // existing one.
+  // Writing, reopening and validating a report are the doctor's actions; the
+  // secretary opens the PDF of a validated one. A draft has no PDF to open.
   const canCreateReport = useCan('report.create')
-  const hasReport = patient.latestReportId !== null
+  const canEditDraft = useCan('report.editDraft')
+  const chip = PatientListHelper.reportChipState(patient)
+  const viewableReportId = PatientListHelper.viewableReportId(patient)
   // An archived file is read-only: its reports can still be opened, but no new
   // one is started from here — the only other action is putting it back.
   const archived = patient.archived_at !== null
 
   return (
-    <TableRow className="patient-row" data-report={hasReport ? 'ready' : 'pending'}>
+    <TableRow className="patient-row" data-report={REPORT_ROW_STATE[chip]}>
       <TableCell className="py-2.5 pl-4 whitespace-normal">
         <Link
           to="/patients/$patientId"
@@ -375,84 +379,85 @@ function PatientRow({
           </p>
         )}
         <div className="mt-1.5 flex items-center gap-2 lg:hidden">
-          <ReportStatusChip hasReport={hasReport} t={t} />
+          <ReportStatusChip state={chip} t={t} />
         </div>
       </TableCell>
       <TableCell className="py-2.5 text-sm tabular-nums">
         {PatientListHelper.formatDate(patient.exam_date)}
       </TableCell>
       <TableCell className="hidden py-2.5 lg:table-cell">
-        <ReportStatusChip hasReport={hasReport} t={t} />
+        <ReportStatusChip state={chip} t={t} />
       </TableCell>
       <TableCell className="py-2.5 pr-4 text-right">
         <div className="flex justify-end gap-1">
-          {archived ? (
-            <>
-              {patient.latestReportId !== null && (
-                <Button asChild size="sm" variant="secondary">
-                  <a
-                    href={reportService.reportPdfUrl(patient.latestReportId)}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={t('Voir rapport (nouvel onglet)')}
-                  >
-                    <Eye />
-                    <span className="hidden sm:inline">{t('Voir rapport')}</span>
-                  </a>
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={restoring}
-                aria-busy={restoring}
-                aria-label={t('Restaurer {{name}}', {
-                  name: PatientListHelper.formatFullName(patient),
-                })}
-                onClick={() => onRestore(patient)}
-              >
-                <ArchiveRestore />
-                <span className="hidden sm:inline">{t('Restaurer')}</span>
-              </Button>
-            </>
-          ) : patient.latestReportId !== null ? (
-            <>
-              <Button asChild size="sm" variant="secondary">
-                <a
-                  href={reportService.reportPdfUrl(patient.latestReportId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={t('Voir rapport (nouvel onglet)')}
-                >
-                  <Eye />
-                  <span className="hidden sm:inline">{t('Voir rapport')}</span>
-                </a>
-              </Button>
-              {canCreateReport && (
-                <Button asChild size="icon-sm" variant="ghost">
-                  <Link
-                    to="/reports/$patientId"
-                    params={{ patientId: String(patient.id) }}
-                    aria-label={t('Nouveau rapport')}
-                    title={t('Nouveau rapport')}
-                  >
-                    <FilePlus />
-                  </Link>
-                </Button>
-              )}
-            </>
-          ) : !canCreateReport ? null : (
+          {viewableReportId !== null && (
             <Button asChild size="sm" variant="secondary">
-              <Link
-                to="/reports/$patientId"
-                params={{ patientId: String(patient.id) }}
-                aria-label={t('Nouveau rapport')}
+              <a
+                href={reportService.reportPdfUrl(viewableReportId)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t('Voir rapport (nouvel onglet)')}
               >
-                <FilePlus />
-                <span className="hidden sm:inline">{t('Nouveau rapport')}</span>
-              </Link>
+                <Eye />
+                <span className="hidden sm:inline">{t('Voir rapport')}</span>
+              </a>
             </Button>
+          )}
+          {archived ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={restoring}
+              aria-busy={restoring}
+              aria-label={t('Restaurer {{name}}', {
+                name: PatientListHelper.formatFullName(patient),
+              })}
+              onClick={() => onRestore(patient)}
+            >
+              <ArchiveRestore />
+              <span className="hidden sm:inline">{t('Restaurer')}</span>
+            </Button>
+          ) : chip === 'draft' ? (
+            // The draft is the doctor's to finish; the secretary just sees the chip.
+            canEditDraft && (
+              <Button asChild size="sm" variant="secondary">
+                <Link
+                  to="/reports/$patientId"
+                  params={{ patientId: String(patient.id) }}
+                  aria-label={t('Reprendre le brouillon')}
+                >
+                  <FilePen />
+                  <span className="hidden sm:inline">{t('Reprendre le brouillon')}</span>
+                </Link>
+              </Button>
+            )
+          ) : chip === 'validated' ? (
+            canCreateReport && (
+              <Button asChild size="icon-sm" variant="ghost">
+                <Link
+                  to="/reports/$patientId"
+                  params={{ patientId: String(patient.id) }}
+                  aria-label={t('Nouveau rapport')}
+                  title={t('Nouveau rapport')}
+                >
+                  <FilePlus />
+                </Link>
+              </Button>
+            )
+          ) : (
+            canCreateReport && (
+              <Button asChild size="sm" variant="secondary">
+                <Link
+                  to="/reports/$patientId"
+                  params={{ patientId: String(patient.id) }}
+                  aria-label={t('Nouveau rapport')}
+                >
+                  <FilePlus />
+                  <span className="hidden sm:inline">{t('Nouveau rapport')}</span>
+                </Link>
+              </Button>
+            )
           )}
         </div>
       </TableCell>
@@ -460,13 +465,22 @@ function PatientRow({
   )
 }
 
-function ReportStatusChip({ hasReport, t }: { hasReport: boolean; t: Translate }) {
+// The rail in the row's left gutter follows the same three states.
+const REPORT_ROW_STATE: Record<ReportChipState, string> = {
+  none: 'pending',
+  draft: 'draft',
+  validated: 'ready',
+}
+
+const REPORT_CHIP: Record<ReportChipState, { className: string; label: string }> = {
+  none: { className: 'status-chip status-chip--pending', label: 'Aucun rapport' },
+  draft: { className: 'status-chip status-chip--draft', label: 'Brouillon' },
+  validated: { className: 'status-chip status-chip--ready', label: 'Validé' },
+}
+
+function ReportStatusChip({ state, t }: { state: ReportChipState; t: Translate }) {
   return (
-    <span
-      className={hasReport ? 'status-chip status-chip--ready' : 'status-chip status-chip--pending'}
-    >
-      {hasReport ? t('Rapport disponible') : t('Aucun rapport')}
-    </span>
+    <span className={REPORT_CHIP[state].className}>{t(REPORT_CHIP[state].label)}</span>
   )
 }
 

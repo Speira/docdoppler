@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, degrees, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
   MI_ARTERY_KEYS,
@@ -8,7 +8,6 @@ import {
   MI_SIDES,
   MI_SIDE_LABELS,
   REPORT_SECTION_LABELS,
-  fluxForSpectre,
   formatRiskFactorList,
 } from "@speira-docdoppler/shared-labels";
 import type { PatientRow, RiskFactorsRow } from "../db/patients.js";
@@ -131,11 +130,14 @@ function sanitizeForFilename(value: string): string {
 
 export function buildReportPdfFilename(
   patient: PatientRow,
-  report: ReportRow,
+  report: Pick<ReportRow, "exam_date" | "id">,
+  options: ReportPdfOptions = {},
 ): string {
   const lastName = sanitizeForFilename(patient.last_name).toUpperCase();
   const firstName = sanitizeForFilename(patient.first_name);
-  return `Rapport_Echodoppler_${lastName}_${firstName}_${report.exam_date}_${report.id}.pdf`;
+  // A draft preview saved to disk must not pass for the issued report.
+  const prefix = options.draft ? "BROUILLON_" : "";
+  return `${prefix}Rapport_Echodoppler_${lastName}_${firstName}_${report.exam_date}_${report.id}.pdf`;
 }
 
 const FALLBACK_TECHNIQUE_SENTENCE =
@@ -153,8 +155,6 @@ function buildTechniqueParagraph(settings: ClinicSettingsRow): string {
   return `Examen réalisé avec ${machine}${servicePart}.`;
 }
 
-const AORTE_BAND_OPTIONS = "Normal/Ectasie/Anévrisme";
-
 // The report builder's diameter input is numeric, so it sends a bare "22".
 // Legacy rows were free text and already carry their own unit ("22 mm",
 // "14 à 18 mm") — appending to those would print "22 mm mm".
@@ -163,21 +163,27 @@ export function formatAorteDiametre(diametre: string): string {
   return /^[\d.,\s]+$/.test(trimmed) ? `${trimmed} mm` : diametre;
 }
 
-// Bands from AORTE_REFERENCE_NOTE: normal < 25 mm, ectasie 25 to 29 mm,
-// anévrisme > 30 mm. The note leaves 29-30 open, so the boundary is closed at
-// the clinical convention (>= 30 = anévrisme).
-//
-// `aorte_diametre` is free text, so a value that isn't one measurement — a
-// range ("14 à 18 mm"), prose ("non visualisée"), empty — cannot be
-// classified: those fall back to printing the three options, unresolved.
-export function classifyAorteDiameter(diametre: string): string {
-  const numbers = diametre.match(/\d+(?:[.,]\d+)?/g);
-  if (numbers?.length !== 1) return AORTE_BAND_OPTIONS;
-  const mm = Number(numbers[0].replace(",", "."));
-  if (!Number.isFinite(mm)) return AORTE_BAND_OPTIONS;
-  if (mm < 25) return "Normal";
-  if (mm < 30) return "Ectasie";
-  return "Anévrisme";
+// The band itself (Normal / Ectasie / Anévrisme) is computed when a draft is
+// saved and stored in `reports.aorte_band`, where the doctor can replace it;
+// the function lives in shared-labels so the form previews the same result.
+// Re-exported for callers that imported it from here.
+export { classifyAorteDiameter } from "@speira-docdoppler/shared-labels";
+
+/** Printed on every page of a draft preview — also asserted by the tests. */
+export const DRAFT_WATERMARK_TEXT = "BROUILLON — non validé";
+const DRAFT_BANNER_TEXT =
+  "BROUILLON — non validé — document de travail, ne pas remettre au patient ni transmettre";
+const DRAFT_BANNER_SIZE = 9;
+const DRAFT_BANNER_BASELINE = PAGE_HEIGHT - 28; // inside the top margin
+const DRAFT_WATERMARK_SIZE = 46;
+const DRAFT_COLOR = rgb(0.75, 0.1, 0.1);
+
+export interface ReportPdfOptions {
+  /**
+   * A draft preview: every page carries a diagonal watermark and a banner, and
+   * the title metadata says so. Never set for the PDF stored at validation.
+   */
+  draft?: boolean;
 }
 
 type Measure = (text: string) => number;
@@ -240,6 +246,7 @@ export async function buildReportPdf(
   riskFactors: RiskFactorsRow | undefined,
   report: ReportWithArteries,
   settings: ClinicSettingsRow,
+  options: ReportPdfOptions = {},
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
@@ -514,6 +521,13 @@ export async function buildReportPdf(
 
   drawHeading("RÉSULTATS", SECTION_HEADING_SIZE);
 
+  // The "Repères" notes are a clinic-level choice (settings switch, on by
+  // default); their wording is fixed.
+  const drawReferenceNote = (note: string) => {
+    if (settings.print_reference_notes === 0) return;
+    drawWrapped(note, 8, INDENT_1, NOTE_LINE_HEIGHT);
+  };
+
   // A region the doctor did not examine is omitted entirely — header, fields
   // and its "Repères" boilerplate — so the report only carries what was done.
   const hasValue = (value: string | number | null) =>
@@ -562,7 +576,7 @@ export async function buildReportPdf(
     if (report.tsa_findings_text.trim().length > 0) {
       drawWrapped(report.tsa_findings_text, 10, INDENT_1);
     }
-    drawWrapped(TSA_REFERENCE_NOTE, 8, INDENT_1, NOTE_LINE_HEIGHT);
+    drawReferenceNote(TSA_REFERENCE_NOTE);
     y -= LINE_HEIGHT / 2;
   }
 
@@ -572,20 +586,20 @@ export async function buildReportPdf(
       SUBSECTION_HEADING_SIZE,
       INDENT_1,
     );
-    // The band is derived from the measurement itself, so the aorta reads as a
-    // single line: no "Anévrisme : Oui/Non" tick and no separate aneurysm
-    // diameter — when there is an aneurysm, this measurement *is* its diameter.
+    // The aorta reads as a single line: the diameter, then its band in
+    // brackets. The band is the stored final label — the software's proposal
+    // or the doctor's own wording — and is simply absent when there is none.
     drawField(
       "Diamètre antéro-postérieur",
       report.aorte_diametre
-        ? `${formatAorteDiametre(report.aorte_diametre)} (${classifyAorteDiameter(report.aorte_diametre)})`
+        ? `${formatAorteDiametre(report.aorte_diametre)}${report.aorte_band ? ` (${report.aorte_band})` : ""}`
         : null,
       INDENT_1,
     );
     if (report.aorte_findings_text.trim().length > 0) {
       drawWrapped(report.aorte_findings_text, 10, INDENT_1);
     }
-    drawWrapped(AORTE_REFERENCE_NOTE, 8, INDENT_1, NOTE_LINE_HEIGHT);
+    drawReferenceNote(AORTE_REFERENCE_NOTE);
     y -= LINE_HEIGHT / 2;
   }
 
@@ -612,11 +626,12 @@ export async function buildReportPdf(
       for (const artery of MI_ARTERY_KEYS) {
         const entry = report.arteres[side]?.[artery];
         if (!entry) continue;
-        const flux = fluxForSpectre(entry.spectre);
+        // The stored final clause: proposed from the spectre or typed by the
+        // doctor; "" prints nothing.
         const parts = [
           sidePart("VSM", entry.vsm, " cm/s"),
           sidePart("Spectre", entry.spectre),
-          flux === null ? null : `Flux : ${flux}`,
+          sidePart("Flux", entry.flux),
         ].filter((part): part is string => part !== null);
         if (parts.length === 0) continue;
         drawInlineBold(
@@ -629,7 +644,7 @@ export async function buildReportPdf(
     if (report.mi_findings_text.trim().length > 0) {
       drawWrapped(report.mi_findings_text, 10, INDENT_1);
     }
-    drawWrapped(MI_REFERENCE_NOTE, 8, INDENT_1, NOTE_LINE_HEIGHT);
+    drawReferenceNote(MI_REFERENCE_NOTE);
     y -= LINE_HEIGHT / 2;
   }
 
@@ -656,10 +671,41 @@ export async function buildReportPdf(
     });
   }
 
+  // A draft preview is stamped last, over the finished pages, so no page can
+  // escape it: a banner in the top margin (legible in a black-and-white print)
+  // and a large diagonal watermark across the body.
+  if (options.draft) {
+    const angle = Math.atan2(PAGE_HEIGHT, PAGE_WIDTH);
+    const watermarkWidth = boldFont.widthOfTextAtSize(
+      DRAFT_WATERMARK_TEXT,
+      DRAFT_WATERMARK_SIZE,
+    );
+    const bannerWidth = boldFont.widthOfTextAtSize(DRAFT_BANNER_TEXT, DRAFT_BANNER_SIZE);
+    for (const stampedPage of pages) {
+      stampedPage.drawText(DRAFT_BANNER_TEXT, {
+        x: (PAGE_WIDTH - bannerWidth) / 2,
+        y: DRAFT_BANNER_BASELINE,
+        size: DRAFT_BANNER_SIZE,
+        font: boldFont,
+        color: DRAFT_COLOR,
+      });
+      stampedPage.drawText(DRAFT_WATERMARK_TEXT, {
+        // Centred on the page: start half the text's length back along the diagonal.
+        x: PAGE_WIDTH / 2 - (watermarkWidth / 2) * Math.cos(angle),
+        y: PAGE_HEIGHT / 2 - (watermarkWidth / 2) * Math.sin(angle),
+        size: DRAFT_WATERMARK_SIZE,
+        font: boldFont,
+        color: DRAFT_COLOR,
+        opacity: 0.22,
+        rotate: degrees((angle * 180) / Math.PI),
+      });
+    }
+  }
+
   // Metadata: these files are archived on the clinic LAN, where the viewer tab
   // and the file manager only ever show what is set here.
   doc.setTitle(
-    `Compte rendu Écho-Doppler — ${patientIdentity} — ${formatDateFR(report.exam_date)}`,
+    `${options.draft ? "BROUILLON — " : ""}Compte rendu Écho-Doppler — ${patientIdentity} — ${formatDateFR(report.exam_date)}`,
   );
   doc.setAuthor(report.doctor_name);
   doc.setSubject("Compte rendu d'examen Écho-Doppler vasculaire artériel");

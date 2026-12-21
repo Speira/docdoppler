@@ -573,3 +573,48 @@ besoin de diastolique)" — four raw inputs, systolic only, no diastolic fields.
 - This is deterministic arithmetic the doctor explicitly asked for — NOT an
   AI/LLM interpretation feature, no clinical judgment automation (see
   "Explicitly out of scope")
+
+
+## 2026-12-21 revision — validation step, frozen PDF, provenance
+
+Supersedes earlier statements in this file that a report is final when created,
+that reports are append-only rows, and that the PDF is rebuilt on each request.
+
+- **Lifecycle.** `status` is `draft` or `validated`. The doctor saves a draft as
+  often as needed (`PUT /api/reports/:id`, with an optimistic `revision`), one
+  draft per patient (`REPORT_DRAFT_EXISTS`, plus a partial unique index when the
+  data allows it). `POST /api/reports/:id/validate` is doctor-only, audited, and
+  final: BEFORE UPDATE triggers make a validated report and its artery rows
+  immutable. Deletes stay refused for every report.
+- **Frozen PDF.** Validation generates the PDF once and stores it in
+  `report_documents` (bytes, sha256, filename) in the same transaction; a failed
+  generation aborts the validation. `GET /api/reports/:id/pdf` returns the stored
+  bytes, unaffected by later changes to the patient, risk factors or clinic
+  settings; it answers 409 `REPORT_NOT_VALIDATED` for a draft.
+- **Draft preview.** `GET /api/reports/:id/draft-pdf`, doctor-only, never stored:
+  a red banner in the top margin of every page ("BROUILLON — non validé —
+  document de travail, ne pas remettre au patient ni transmettre"), a 46 pt
+  diagonal "BROUILLON — non validé" at 0.22 opacity across the body, a
+  `BROUILLON_` file name and title prefix. Layout otherwise identical.
+- **Provenance.** IPS per side, the aorta band and the Flux clause per artery
+  are proposals. The form shows them live, tagged "calculé"; the doctor can
+  replace or clear each one. Each is stored as a final value plus `computed` or
+  `entered`. Computed values are recomputed by the server at every draft save;
+  entered values are stored as sent and never recomputed — the form shows when
+  the calculated proposal differs and offers "Reprendre le calcul". A band needs
+  a diameter and a Flux needs a spectre; an entered IPS must be 0–10; an entered
+  band or Flux is one line of at most 80 characters. The PDF prints the final
+  value without any "calculé" mark.
+- **Switches** (clinic settings, doctor-editable, default on): propose the aorta
+  band, propose the Flux clause, print the "Repères" notes. They apply to a
+  draft at its next save and never to a validated report.
+- **Validation dialog.** Lists every computed or entered derived value in the
+  report with its source, and states that the doctor has verified the content.
+- **Migration.** `ensureReportLifecycle` (idempotent): every pre-existing report
+  becomes a draft with no stored PDF; band and Flux are backfilled as the old
+  PDF derived them, marked `computed`.
+- **Unchanged on purpose.** Thresholds, formulas and printed wording, including
+  the aorta note/code mismatch at 29–30 mm (roadmap F4, awaiting the doctor).
+- **Not built.** An amendment ("rectificatif") to a validated report. It would
+  be a new draft carrying `amends_report_id`, validated into its own
+  `report_documents` row, leaving the original untouched.

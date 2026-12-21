@@ -17,4 +17,9 @@ export type SessionState =
   | { status: 'expired'; user: SessionUser }
 
 /** Actions the interface shows or hides by role. The server decides; this mirrors it. */
-export type Permission = 'report.create' | 'settings.edit'
+export type Permission =
+  | 'report.create'
+  | 'report.editDraft'
+  | 'report.previewDraft'
+  | 'report.validate'
+  | 'settings.edit'

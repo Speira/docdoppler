@@ -70,10 +70,42 @@ CREATE TABLE IF NOT EXISTS reports (
   mi_ips_gauche                 REAL,
   mi_findings_text              TEXT NOT NULL DEFAULT '',
   conclusion                    TEXT NOT NULL DEFAULT '',
-  created_at                    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at                    TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Lifecycle (roadmap C4). A report is a draft until the doctor validates it;
+  -- a validated row is immutable (triggers installed by ensureReportLifecycle
+  -- in index.ts, which also adds every column below to an existing database).
+  -- validated_by_* are copied as they were at that moment, like audit_log.
+  status                        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'validated')),
+  validated_at                  TEXT,
+  validated_by_user_id          INTEGER,
+  validated_by_name             TEXT,
+  updated_at                    TEXT,
+  -- Bumped on every draft update; validation must name the revision it saw.
+  revision                      INTEGER NOT NULL DEFAULT 1,
+  -- Provenance of the derived values (roadmap C3): 'computed' = the software's
+  -- proposal, recomputed on each draft save; 'entered' = the doctor's own
+  -- value (or cleared), never recomputed. mi_ips_* hold the final IPS.
+  mi_ips_droit_source           TEXT NOT NULL DEFAULT 'computed' CHECK (mi_ips_droit_source IN ('computed', 'entered')),
+  mi_ips_gauche_source          TEXT NOT NULL DEFAULT 'computed' CHECK (mi_ips_gauche_source IN ('computed', 'entered')),
+  -- Final aorta band label as printed after the diameter ('' = none printed).
+  aorte_band                    TEXT NOT NULL DEFAULT '',
+  aorte_band_source             TEXT NOT NULL DEFAULT 'computed' CHECK (aorte_band_source IN ('computed', 'entered'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_reports_patient_id ON reports(patient_id);
+
+-- The PDF issued when a report was validated (roadmap F2), generated once, in
+-- the same transaction as the status change. Downloads serve these bytes, so
+-- an issued report never changes with later edits to the patient, the risk
+-- factors or the clinic settings. Contains patient identity and clinical
+-- content. Append-only: triggers installed by ensureReportLifecycle.
+CREATE TABLE IF NOT EXISTS report_documents (
+  report_id    INTEGER PRIMARY KEY REFERENCES reports(id),
+  pdf          BLOB NOT NULL,
+  sha256       TEXT NOT NULL,
+  filename     TEXT NOT NULL,
+  generated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 
 -- Per-artery MI findings, one row per (report, side, artery) actually
 -- examined — sparse by design, an artery not examined gets no row. See
@@ -86,6 +118,11 @@ CREATE TABLE IF NOT EXISTS report_arteries (
   vsm       REAL,
   spectre   TEXT NOT NULL DEFAULT ''
             CHECK (spectre IN ('','monophasique','diphasique','triphasique')),
+  -- Final Flux clause as printed ('' = none) and where it comes from. Rows are
+  -- never deleted, so an artery cleared in a draft keeps an all-empty row,
+  -- which every read ignores.
+  flux        TEXT NOT NULL DEFAULT '',
+  flux_source TEXT NOT NULL DEFAULT 'computed' CHECK (flux_source IN ('computed', 'entered')),
   PRIMARY KEY (report_id, side, artery)
 );
 
@@ -102,7 +139,12 @@ CREATE TABLE IF NOT EXISTS clinic_settings (
   address                  TEXT NOT NULL DEFAULT '',
   mindray_service_date     TEXT,
   mindray_characteristics  TEXT NOT NULL DEFAULT '',
-  updated_at               TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at               TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Doctor-editable switches (roadmap C3), all on by default = the behaviour
+  -- before they existed. Existing databases: ensureReportLifecycle.
+  propose_aorte_band       INTEGER NOT NULL DEFAULT 1 CHECK (propose_aorte_band IN (0, 1)),
+  propose_flux             INTEGER NOT NULL DEFAULT 1 CHECK (propose_flux IN (0, 1)),
+  print_reference_notes    INTEGER NOT NULL DEFAULT 1 CHECK (print_reference_notes IN (0, 1))
 );
 
 INSERT OR IGNORE INTO clinic_settings (id) VALUES (1);

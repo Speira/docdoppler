@@ -28,14 +28,79 @@ describe("validateCreateReport", () => {
         aorte_anevrisme: false,
         aorte_anevrisme_diametre_mm: null,
         aorte_findings_text: "",
+        // No *_source sent = computed; the *_entered values are then unused.
+        aorte_band_source: undefined,
+        aorte_band_entered: "",
         mi_pression_cheville_droite: null,
         mi_pression_cheville_gauche: null,
         mi_pression_bras_droit: null,
         mi_pression_bras_gauche: null,
+        mi_ips_droit_source: undefined,
+        mi_ips_droit_entered: null,
+        mi_ips_gauche_source: undefined,
+        mi_ips_gauche_entered: null,
         mi_findings_text: "",
         mi_arteres: {},
         conclusion: "",
       },
+    });
+  });
+
+  describe("overrides of derived values", () => {
+    it("reads an entered IPS, band and Flux with their source", () => {
+      const result = validateCreateReport({
+        ...valid,
+        aorte_abdominale: { diametre: "27", band_source: "entered", band: "Ectasie débutante" },
+        membres_inferieurs: {
+          ips_droit_source: "entered",
+          ips_droit: 0.72,
+          ips_gauche_source: "entered",
+          ips_gauche: null,
+          arteres: {
+            droite: {
+              afc: { spectre: "triphasique", flux_source: "entered", flux: "turbulent" },
+              afs: { spectre: "monophasique", flux_source: "computed", flux: "ignoré" },
+            },
+          },
+        },
+      });
+      expect(result.valid).toBe(true);
+      if (!result.valid) return;
+      expect(result.data).toMatchObject({
+        aorte_band_source: "entered",
+        aorte_band_entered: "Ectasie débutante",
+        mi_ips_droit_source: "entered",
+        mi_ips_droit_entered: 0.72,
+        mi_ips_gauche_source: "entered",
+        mi_ips_gauche_entered: null,
+      });
+      expect(result.data.mi_arteres.droite?.afc).toEqual({
+        vsm: null,
+        spectre: "triphasique",
+        flux_source: "entered",
+        flux: "turbulent",
+      });
+      // A Flux sent alongside source "computed" is not kept.
+      expect(result.data.mi_arteres.droite?.afs).toEqual({ vsm: null, spectre: "monophasique" });
+    });
+
+    it.each([
+      ["an unknown source", { aorte_abdominale: { band_source: "imported" } }],
+      ["a non-string band", { aorte_abdominale: { band_source: "entered", band: 3 } }],
+      ["a band longer than one short label", { aorte_abdominale: { band: "x".repeat(81) } }],
+      ["a band on several lines", { aorte_abdominale: { band: "Normal\nmais" } }],
+      ["a negative IPS", { membres_inferieurs: { ips_droit_source: "entered", ips_droit: -1 } }],
+      ["a pressure typed as IPS", { membres_inferieurs: { ips_gauche_source: "entered", ips_gauche: 120 } }],
+      ["a non-numeric IPS", { membres_inferieurs: { ips_droit: "0.9" } }],
+      [
+        "an unknown Flux source",
+        { membres_inferieurs: { arteres: { droite: { afc: { flux_source: "auto" } } } } },
+      ],
+    ])("rejects %s with REPORT_FIELD_INVALID", (_label, extra) => {
+      expect(validateCreateReport({ ...valid, ...extra })).toEqual({
+        valid: false,
+        error: "REPORT_FIELD_INVALID",
+      });
     });
   });
 

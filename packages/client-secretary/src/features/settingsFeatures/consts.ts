@@ -10,6 +10,10 @@ export const DEFAULT_SETTINGS_FORM_VALUES: SettingsFormValues = {
   address: '',
   mindray_service_date: '',
   mindray_characteristics: '',
+  // On = the behaviour before the switches existed.
+  propose_aorte_band: true,
+  propose_flux: true,
+  print_reference_notes: true,
 }
 
 export const settingsFormSchema = z.object({
@@ -20,4 +24,7 @@ export const settingsFormSchema = z.object({
   address: z.string(),
   mindray_service_date: z.string(),
   mindray_characteristics: z.string(),
+  propose_aorte_band: z.boolean(),
+  propose_flux: z.boolean(),
+  print_reference_notes: z.boolean(),
 })

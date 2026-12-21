@@ -10,7 +10,21 @@ export interface ClinicSettingsRow {
   mindray_service_date: string | null;
   mindray_characteristics: string;
   updated_at: string;
+  /** 1 = propose the aorta band from the diameter (0/1, like every stored flag). */
+  propose_aorte_band: number;
+  /** 1 = propose the Flux clause from the spectre. */
+  propose_flux: number;
+  /** 1 = print the "Repères" reference notes under each region. */
+  print_reference_notes: number;
 }
+
+export const SETTINGS_SWITCHES = [
+  "propose_aorte_band",
+  "propose_flux",
+  "print_reference_notes",
+] as const;
+
+export type SettingsSwitch = (typeof SETTINGS_SWITCHES)[number];
 
 export interface UpdateClinicSettingsInput {
   doctor_name: string;
@@ -20,6 +34,10 @@ export interface UpdateClinicSettingsInput {
   address: string;
   mindray_service_date: string | null;
   mindray_characteristics: string;
+  /** Absent = leave the switch as it is (an older client does not send them). */
+  propose_aorte_band?: boolean;
+  propose_flux?: boolean;
+  print_reference_notes?: boolean;
 }
 
 export function getSettings(db: Database.Database): ClinicSettingsRow {
@@ -52,5 +70,10 @@ export function updateSettings(
     input.mindray_service_date,
     input.mindray_characteristics,
   );
+  for (const name of SETTINGS_SWITCHES) {
+    const value = input[name];
+    if (value === undefined) continue;
+    db.prepare(`UPDATE clinic_settings SET ${name} = ? WHERE id = 1`).run(value ? 1 : 0);
+  }
   return getSettings(db);
 }

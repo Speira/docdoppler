@@ -21,6 +21,17 @@ describe('role mirroring', () => {
     expect(roleCan('secretary', 'settings.edit')).toBe(false)
   })
 
+  it('everything about a draft report is the doctor\'s alone', () => {
+    for (const permission of [
+      'report.editDraft',
+      'report.previewDraft',
+      'report.validate',
+    ] as const) {
+      expect(roleCan('doctor', permission)).toBe(true)
+      expect(roleCan('secretary', permission)).toBe(false)
+    }
+  })
+
   it('offers nothing restricted before the role is known', () => {
     expect(sessionCan({ status: 'unknown' }, 'report.create')).toBe(false)
     expect(sessionCan({ status: 'anonymous' }, 'settings.edit')).toBe(false)

@@ -37,7 +37,13 @@ function listItem(
     latest_report:
       latestReportId === null
         ? null
-        : { id: latestReportId, exam_date: '2026-08-25', created_at: '2026-08-25 10:00:00' },
+        : {
+            id: latestReportId,
+            exam_date: '2026-08-25',
+            created_at: '2026-08-25 10:00:00',
+            status: 'validated',
+            validated_at: '2026-08-25 10:05:00',
+          },
   }
 }
 
@@ -52,7 +58,7 @@ describe('PatientListHelper.listPatientsWithReportStatus', () => {
 
     const result = await PatientListHelper.listPatientsWithReportStatus()
 
-    expect(result).toEqual([{ ...patient(1), latestReportId: 42 }])
+    expect(result).toEqual([{ ...patient(1), latestReportId: 42, latestReportStatus: 'validated' as const }])
   })
 
   it('sets latestReportId to null when a patient has no reports', async () => {
@@ -100,7 +106,29 @@ describe('PatientListHelper.listPatientsWithReportStatus', () => {
 
     const result = await PatientListHelper.listPatientsWithReportStatus({ archived: true })
 
-    expect(result).toEqual([{ ...archived, latestReportId: 7 }])
+    expect(result).toEqual([{ ...archived, latestReportId: 7, latestReportStatus: 'validated' }])
+  })
+
+  it('carries the status of the latest report: a draft has no PDF to open', async () => {
+    const draft = listItem(3, 12)
+    vi.mocked(patientService.listPatients).mockResolvedValue([
+      { ...draft, latest_report: { ...draft.latest_report!, status: 'draft', validated_at: null } },
+      listItem(4, 13),
+      listItem(5, null),
+    ])
+
+    const [withDraft, withValidated, without] =
+      await PatientListHelper.listPatientsWithReportStatus()
+
+    expect(withDraft).toMatchObject({ latestReportId: 12, latestReportStatus: 'draft' })
+    expect(PatientListHelper.reportChipState(withDraft)).toBe('draft')
+    expect(PatientListHelper.viewableReportId(withDraft)).toBeNull()
+
+    expect(PatientListHelper.reportChipState(withValidated)).toBe('validated')
+    expect(PatientListHelper.viewableReportId(withValidated)).toBe(13)
+
+    expect(PatientListHelper.reportChipState(without)).toBe('none')
+    expect(PatientListHelper.viewableReportId(without)).toBeNull()
   })
 
   it('keeps each patient with its own report when the list is mixed', async () => {
@@ -112,15 +140,15 @@ describe('PatientListHelper.listPatientsWithReportStatus', () => {
     const result = await PatientListHelper.listPatientsWithReportStatus()
 
     expect(result).toEqual([
-      { ...patient(1), latestReportId: null },
-      { ...patient(2), latestReportId: 99 },
+      { ...patient(1), latestReportId: null, latestReportStatus: null },
+      { ...patient(2), latestReportId: 99, latestReportStatus: 'validated' },
     ])
   })
 })
 
 describe('PatientListHelper.filterByReportStatus', () => {
-  const withReport = { ...patient(1), latestReportId: 42 }
-  const withoutReport = { ...patient(2), latestReportId: null }
+  const withReport = { ...patient(1), latestReportId: 42, latestReportStatus: 'validated' as const }
+  const withoutReport = { ...patient(2), latestReportId: null, latestReportStatus: null }
 
   it('returns everyone for "all"', () => {
     expect(
@@ -180,7 +208,7 @@ describe('PatientListHelper.restorePatient', () => {
 
 describe('PatientListHelper.filterPatients (generic)', () => {
   it('keeps extra fields (e.g. latestReportId) on the filtered results', () => {
-    const withReport = { ...patient(1, { first_name: 'Marie' }), latestReportId: 42 }
+    const withReport = { ...patient(1, { first_name: 'Marie' }), latestReportId: 42, latestReportStatus: 'validated' as const }
     expect(PatientListHelper.filterPatients([withReport], 'marie')).toEqual([withReport])
   })
 })
@@ -253,8 +281,8 @@ describe('PatientListHelper.groupByExamDay', () => {
   })
 
   it('keeps extra fields and does not mutate the input list', () => {
-    const later = { ...patient(1, { exam_date: '2026-09-01' }), latestReportId: 42 }
-    const sooner = { ...patient(2, { exam_date: '2026-09-05' }), latestReportId: null }
+    const later = { ...patient(1, { exam_date: '2026-09-01' }), latestReportId: 42, latestReportStatus: 'validated' as const }
+    const sooner = { ...patient(2, { exam_date: '2026-09-05' }), latestReportId: null, latestReportStatus: null }
     const list = [later, sooner]
 
     const groups = PatientListHelper.groupByExamDay(list, today)

@@ -150,6 +150,10 @@ describe("audit entries written by the API", () => {
     await doctor.patch(`/api/patients/${patient.id}`).send({ first_name: "Zéphyr" });
     await doctor.post(`/api/patients/${patient.id}/risk-factors`).send({ diabetes: true });
     await doctor.get(`/api/patients/${patient.id}/reports`);
+    await doctor.get(`/api/patients/${patient.id}/reports/draft`);
+    const saved = await doctor.put(`/api/reports/${report.id}`).send(REPORT);
+    await doctor.get(`/api/reports/${report.id}/draft-pdf`);
+    await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: saved.body.revision });
     await doctor.get(`/api/reports/${report.id}/pdf`);
     await doctor.post(`/api/patients/${patient.id}/archive`);
     await doctor.post(`/api/patients/${patient.id}/restore`);
@@ -166,6 +170,10 @@ describe("audit entries written by the API", () => {
       ["PATIENT_UPDATE", patient.id, null, "success"],
       ["RISK_FACTORS_ADD", patient.id, null, "success"],
       ["REPORT_LIST", patient.id, null, "success"],
+      ["REPORT_READ", patient.id, report.id, "success"],
+      ["REPORT_UPDATE", patient.id, report.id, "success"],
+      ["REPORT_DRAFT_PDF", patient.id, report.id, "success"],
+      ["REPORT_VALIDATE", patient.id, report.id, "success"],
       ["REPORT_PDF", patient.id, report.id, "success"],
       ["PATIENT_ARCHIVE", patient.id, null, "success"],
       ["PATIENT_RESTORE", patient.id, null, "success"],
@@ -196,6 +204,7 @@ describe("audit entries written by the API", () => {
   it("never contains a name, a birth date or clinical text", async () => {
     const { doctor, patient, report } = await patientAndReport();
     await doctor.get(`/api/patients/${patient.id}`);
+    await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision });
     await doctor.get(`/api/reports/${report.id}/pdf`);
     await doctor.get("/api/worklist?date=2026-08-13");
     const dump = JSON.stringify(rows());
@@ -266,12 +275,18 @@ describe("audit entries written by the API", () => {
 
     it("a read fails instead of happening untraced", async () => {
       const { doctor, patient, report } = await patientAndReport();
+      // A validated report (its PDF) and, on a second patient, a draft.
+      await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision });
+      const other = (await doctor.post("/api/patients").send(PATIENT)).body;
+      const draft = (await doctor.post(`/api/patients/${other.id}/reports`).send(REPORT)).body;
       breakAudit();
       for (const url of [
         "/api/patients",
         `/api/patients/${patient.id}`,
         `/api/patients/${patient.id}/reports`,
+        `/api/patients/${other.id}/reports/draft`,
         `/api/reports/${report.id}/pdf`,
+        `/api/reports/${draft.id}/draft-pdf`,
         "/api/worklist?date=2026-08-13",
       ]) {
         const response = await doctor.get(url);
@@ -282,8 +297,31 @@ describe("audit entries written by the API", () => {
       expect((await supertest(app).get("/worklist?date=2026-08-13")).status).toBe(500);
     });
 
+    it("a draft save or a validation fails and leaves the draft as it was", async () => {
+      const { doctor, report } = await patientAndReport();
+      breakAudit();
+      const stored = () =>
+        db.prepare("SELECT status, revision, conclusion FROM reports WHERE id = ?").get(report.id);
+      const before = stored();
+
+      expect(
+        (await doctor.put(`/api/reports/${report.id}`).send({ ...REPORT, conclusion: "Autre" }))
+          .status,
+      ).toBe(500);
+      expect(stored()).toEqual(before);
+
+      expect(
+        (await doctor.post(`/api/reports/${report.id}/validate`).send({ revision: report.revision }))
+          .status,
+      ).toBe(500);
+      expect(stored()).toEqual(before);
+      // No status change, no stored PDF: the two go together or not at all.
+      expect(db.prepare("SELECT COUNT(*) AS n FROM report_documents").get()).toEqual({ n: 0 });
+    });
+
     it("a change fails and is rolled back", async () => {
-      const { doctor, patient } = await patientAndReport();
+      const doctor = signedIn(app, db);
+      const patient = (await doctor.post("/api/patients").send(PATIENT)).body;
       breakAudit();
 
       expect((await doctor.post("/api/patients").send(PATIENT)).status).toBe(500);
@@ -310,7 +348,7 @@ describe("audit entries written by the API", () => {
       expect(
         (await doctor.post(`/api/patients/${patient.id}/reports`).send(REPORT)).status,
       ).toBe(500);
-      expect(db.prepare("SELECT COUNT(*) AS n FROM reports").get()).toEqual({ n: 1 });
+      expect(db.prepare("SELECT COUNT(*) AS n FROM reports").get()).toEqual({ n: 0 });
 
       expect((await doctor.put("/api/settings").send({ doctor_name: "Dr X" })).status).toBe(500);
       expect(

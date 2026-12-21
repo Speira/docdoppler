@@ -54,10 +54,16 @@ export const API_POLICIES: readonly RoutePolicy[] = [
   { method: "POST", path: "/patients/:id/restore", access: STAFF, audit: ["PATIENT_RESTORE"], subject: "patient" },
   { method: "POST", path: "/patients/:id/risk-factors", access: STAFF, audit: ["RISK_FACTORS_ADD"], subject: "patient" },
 
-  // Reports: both roles read the history and download PDFs; only the doctor writes one.
+  // Reports: both roles read the history and download a VALIDATED report's PDF
+  // (the secretary prints and sends it). Everything about a draft — writing,
+  // reopening, previewing, validating — is the doctor's alone.
   { method: "GET", path: "/patients/:id/reports", access: STAFF, audit: ["REPORT_LIST"], subject: "patient" },
   { method: "POST", path: "/patients/:id/reports", access: DOCTOR_ONLY, audit: ["REPORT_CREATE"], subject: "patient" },
+  { method: "GET", path: "/patients/:id/reports/draft", access: DOCTOR_ONLY, audit: ["REPORT_READ"], subject: "patient" },
+  { method: "PUT", path: "/reports/:id", access: DOCTOR_ONLY, audit: ["REPORT_UPDATE"], subject: "report" },
+  { method: "POST", path: "/reports/:id/validate", access: DOCTOR_ONLY, audit: ["REPORT_VALIDATE"], subject: "report" },
   { method: "GET", path: "/reports/:id/pdf", access: STAFF, audit: ["REPORT_PDF"], subject: "report" },
+  { method: "GET", path: "/reports/:id/draft-pdf", access: DOCTOR_ONLY, audit: ["REPORT_DRAFT_PDF"], subject: "report" },
 
   // Clinic settings: both roles read (the letterhead defaults), only the doctor edits.
   { method: "GET", path: "/settings", access: STAFF, audit: [] },

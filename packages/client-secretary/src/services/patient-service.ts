@@ -22,6 +22,9 @@ export interface LatestReportSummary {
   id: number
   exam_date: string
   created_at: string
+  /** A draft has no PDF yet; only a validated report can be opened or sent. */
+  status: 'draft' | 'validated'
+  validated_at: string | null
 }
 
 /**

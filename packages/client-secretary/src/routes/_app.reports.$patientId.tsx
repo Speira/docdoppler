@@ -9,6 +9,7 @@ export const Route = createFileRoute('/_app/reports/$patientId')({
   loader: ({ params }) => ({
     patient: ReportBuilderHelper.loadPatient(Number(params.patientId)),
     settings: ReportBuilderHelper.loadSettings(),
+    draft: ReportBuilderHelper.loadDraft(Number(params.patientId)),
   }),
   errorComponent: ({ error }) => <RouteError error={error} />,
   head: () => ({
@@ -19,12 +20,13 @@ export const Route = createFileRoute('/_app/reports/$patientId')({
 
 function RouteComponent() {
   const { patientId } = Route.useParams()
-  const { patient, settings } = Route.useLoaderData()
+  const { patient, settings, draft } = Route.useLoaderData()
   return (
     <ReportBuilder
       patientId={Number(patientId)}
       patientPromise={patient}
       settingsPromise={settings}
+      draftPromise={draft}
     />
   )
 }

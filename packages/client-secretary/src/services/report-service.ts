@@ -11,9 +11,21 @@ export interface TsaInput {
   findings_text?: string
 }
 
+/**
+ * Where a derived value comes from: `computed` = the software's proposal
+ * (recomputed by the server on every draft save), `entered` = the doctor's
+ * own value, stored as sent and never recomputed.
+ */
+export type ValueSource = "computed" | "entered"
+
+export type ReportStatus = "draft" | "validated"
+
 export interface AorteAbdominaleInput {
   diametre?: string
   findings_text?: string
+  /** Absent = computed. With `entered`, `band` is printed as typed ("" = none). */
+  band_source?: ValueSource
+  band?: string
 }
 
 export interface MembresInferieursInput {
@@ -22,7 +34,28 @@ export interface MembresInferieursInput {
   pression_bras_droit?: number | null
   pression_bras_gauche?: number | null
   findings_text?: string
-  arteres?: Record<string, Record<string, { vsm?: number | null; spectre?: string }>>
+  /** Absent = computed from the pressures. With `entered`, `ips_*` is kept (null = none). */
+  ips_droit_source?: ValueSource
+  ips_droit?: number | null
+  ips_gauche_source?: ValueSource
+  ips_gauche?: number | null
+  arteres?: Record<string, Record<string, ArteryInput>>
+}
+
+export interface ArteryInput {
+  vsm?: number | null
+  spectre?: string
+  /** Absent = computed from the spectre. With `entered`, `flux` is printed as typed. */
+  flux_source?: ValueSource
+  flux?: string
+}
+
+export interface ArteryRecord {
+  vsm: number | null
+  spectre: string
+  /** The Flux clause as printed; "" prints nothing. */
+  flux: string
+  flux_source: ValueSource
 }
 
 export interface CreateReportInput {
@@ -59,9 +92,23 @@ export interface ReportRecord {
   mi_ips_droit: number | null
   mi_ips_gauche: number | null
   mi_findings_text: string
-  arteres: Record<string, Record<string, { vsm: number | null; spectre: string }>>
+  /** Sparse: only the sides and arteries that were examined are present. */
+  arteres: Partial<Record<string, Partial<Record<string, ArteryRecord>>>>
   conclusion: string
   created_at: string
+  /** A draft until the doctor validates it; a validated report is immutable. */
+  status: ReportStatus
+  validated_at: string | null
+  validated_by_user_id: number | null
+  validated_by_name: string | null
+  updated_at: string | null
+  /** Bumped on every draft save; validation names the revision it saw. */
+  revision: number
+  mi_ips_droit_source: ValueSource
+  mi_ips_gauche_source: ValueSource
+  /** The aorta band label as printed; "" prints none. */
+  aorte_band: string
+  aorte_band_source: ValueSource
 }
 
 /**
@@ -74,6 +121,9 @@ export interface ReportSummary {
   patient_id: number
   exam_date: string
   created_at: string
+  status: ReportStatus
+  validated_at: string | null
+  validated_by_name: string | null
 }
 
 export interface ReportPage {
@@ -98,6 +148,11 @@ export type ReportApiErrorCode =
   | "PATIENT_NOT_FOUND"
   | "PATIENT_ARCHIVED"
   | "REPORT_NOT_FOUND"
+  | "REPORT_DRAFT_EXISTS"
+  | "REPORT_ALREADY_VALIDATED"
+  | "REPORT_NOT_VALIDATED"
+  | "REPORT_REVISION_REQUIRED"
+  | "REPORT_CHANGED"
   | "UNKNOWN_ERROR"
   | CommonApiErrorCode
 
@@ -113,6 +168,16 @@ export const reportApiErrorLabels: Record<ReportApiErrorCode, string> = {
   PATIENT_ARCHIVED:
     "Ce patient est archivé : restaurez-le pour rédiger un nouveau rapport.",
   REPORT_NOT_FOUND: "Rapport introuvable.",
+  REPORT_DRAFT_EXISTS:
+    "Un brouillon existe déjà pour ce patient. Rechargez la page pour le reprendre.",
+  REPORT_ALREADY_VALIDATED:
+    "Ce compte rendu est déjà validé : il ne peut plus être modifié.",
+  REPORT_NOT_VALIDATED:
+    "Ce compte rendu est encore un brouillon : le PDF sera disponible après validation par le médecin.",
+  REPORT_REVISION_REQUIRED:
+    "La version du brouillon à valider n'a pas été transmise. Rechargez la page puis réessayez.",
+  REPORT_CHANGED:
+    "Le brouillon, la fiche du patient ou les paramètres ont été modifiés entre-temps. Rechargez la page, relisez le compte rendu puis validez à nouveau.",
   UNKNOWN_ERROR: "Une erreur inattendue est survenue.",
   ...commonApiErrorLabels,
 }
@@ -145,8 +210,41 @@ export class ReportService {
     )
   }
 
+  /** The patient's current draft, whole — `null` when there is none. Doctor only. */
+  async getDraft(patientId: number): Promise<ReportRecord | null> {
+    const { draft } = await request<{ draft: ReportRecord | null }>(
+      `/patients/${patientId}/reports/draft`,
+    )
+    return draft
+  }
+
+  /** Replaces the content of a draft. Doctor only. */
+  updateDraft(reportId: number, input: CreateReportInput): Promise<ReportRecord> {
+    return request<ReportRecord>(`/reports/${reportId}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    })
+  }
+
+  /**
+   * Draft → validated, for the revision the doctor has on screen. The server
+   * generates and stores the PDF in the same step. Doctor only.
+   */
+  validateReport(reportId: number, revision: number): Promise<ReportRecord> {
+    return request<ReportRecord>(`/reports/${reportId}/validate`, {
+      method: "POST",
+      body: JSON.stringify({ revision }),
+    })
+  }
+
+  /** The PDF issued at validation. A draft has none (409 REPORT_NOT_VALIDATED). */
   reportPdfUrl(reportId: number): string {
     return apiUrl(`/reports/${reportId}/pdf`)
+  }
+
+  /** Watermarked preview of a draft, generated on demand. Doctor only. */
+  draftPdfUrl(reportId: number): string {
+    return apiUrl(`/reports/${reportId}/draft-pdf`)
   }
 }
 

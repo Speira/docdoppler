@@ -44,6 +44,12 @@ pnpm build                 # API type-check + frontend build (packages/client-se
 HOST=0.0.0.0 pnpm start    # then open http://<server-address>:3000/ from any computer on the clinic LAN
 ```
 
+Sign-in is required: create the accounts once with
+`pnpm --filter @speira-docdoppler/api-gateway run users -- create <name> --role secretary|doctor`
+(same `DATA_DIR`/`DB_PATH` as the server). For HTTPS set `TLS_CERT_FILE` and
+`TLS_KEY_FILE` (see `deploy/tls/README.md`); without them the server speaks plain
+HTTP, which is meant for development only.
+
 The frontend is a single-page app served by `api-gateway`; the JSON API lives
 under `/api` (`/worklist` is also kept unprefixed for the DICOM bridge). `HOST`
 defaults to `127.0.0.1` (this machine only). See `packages/api-gateway/README.md`
@@ -54,6 +60,8 @@ the live dev frontend.
 
 Other top-level directories:
 
+- `deploy/systemd/` — sandboxed units, firewall and install guide; `deploy/tls/` —
+  self-signed certificate scripts and browser trust guide; `deploy/README.md` — update and rollback.
 - `deploy/backup/` — encrypted (GnuPG) backup + restore scripts for the SQLite
   database, example systemd timer, operator README. `bash deploy/backup/test.sh`.
 - `tools/scrub-sr/` — DICOM SR anonymiser + verifier, for sharing a sample

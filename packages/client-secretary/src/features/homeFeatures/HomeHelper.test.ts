@@ -29,7 +29,13 @@ function listItem(id: number, latestReportId: number | null): PatientListItem {
     latest_report:
       latestReportId === null
         ? null
-        : { id: latestReportId, exam_date: '2026-08-25', created_at: '2026-08-25 10:00:00' },
+        : {
+            id: latestReportId,
+            exam_date: '2026-08-25',
+            created_at: '2026-08-25 10:00:00',
+            status: 'validated',
+            validated_at: '2026-08-25 10:05:00',
+          },
   }
 }
 

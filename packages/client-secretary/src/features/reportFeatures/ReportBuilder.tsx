@@ -1,7 +1,16 @@
 import { Link } from '@tanstack/react-router'
-import { Archive, ArrowLeft, ExternalLink, FileText } from 'lucide-react'
-import { Fragment, Suspense, use, useState } from 'react'
+import {
+  Archive,
+  ArrowLeft,
+  BadgeCheck,
+  ExternalLink,
+  Eye,
+  FileCheck,
+  Save,
+} from 'lucide-react'
+import { Fragment, Suspense, use, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
   RISK_FACTOR_KEYS,
@@ -13,21 +22,34 @@ import {
   MI_SIDES,
   MI_SIDE_LABELS,
   SPECTRE_OPTIONS,
+  AORTE_BAND_LABELS,
+  formatRiskFactorList,
 } from '@speira-docdoppler/shared-labels'
-import type { MiSide } from '@speira-docdoppler/shared-labels'
+import type { MiArteryKey, MiSide } from '@speira-docdoppler/shared-labels'
 
+import { DerivedValueField } from './DerivedValueField'
 import { ReportBuilderHelper } from './ReportBuilderHelper'
+import { ValidateReportDialog } from './ValidateReportDialog'
+import { proposedAorteBand, proposedFlux, switchesFrom } from './derived'
 import { computeIpsPreview, isPressureOutOfRange } from './ips'
 import { useReportBuilderForm } from './useReportBuilderForm'
-import { arterySpectreKey, arteryVsmKey } from './types'
+import { useReportUnsavedGuard } from './useReportUnsavedGuard'
+import {
+  arteryFluxEnteredKey,
+  arteryFluxSourceKey,
+  arterySpectreKey,
+  arteryVsmKey,
+} from './types'
 import type { ReportBuilderFormApi } from './useReportBuilderForm'
-import type { ReportBuilderFormValues } from './types'
+import type { ReportBuilderTextFieldName } from './types'
 import { RestrictedNotice } from '#/features/authFeatures/RestrictedNotice'
 import { useCan } from '#/features/authFeatures/useSession'
+import { UnsavedChangesDialog } from '#/features/patientFeatures/UnsavedChangesDialog'
 import { reportApiErrorMessage, reportService } from '#/services/report-service'
+import type { ReportRecord } from '#/services/report-service'
 import type { PatientWithRiskFactors } from '#/services/patient-service'
 import type { ClinicSettingsRecord } from '#/services/settings-service'
-import { formatDateFR } from '#/lib/date'
+import { formatDateFR, formatUtcTimestampFR } from '#/lib/date'
 import { formatSex } from '#/lib/sex'
 import { cn } from '#/lib/utils'
 import { Button } from '#/components/ui/button'
@@ -70,10 +92,13 @@ export function ReportBuilder({
   patientId,
   patientPromise,
   settingsPromise,
+  draftPromise,
 }: {
   patientId: number
   patientPromise: Promise<PatientWithRiskFactors>
   settingsPromise: Promise<ClinicSettingsRecord>
+  /** The patient's draft to reopen; resolves to null to start a new report. */
+  draftPromise: Promise<ReportRecord | null>
 }) {
   return (
     <Suspense fallback={<ReportBuilderSkeleton />}>
@@ -81,6 +106,7 @@ export function ReportBuilder({
         patientId={patientId}
         patientPromise={patientPromise}
         settingsPromise={settingsPromise}
+        draftPromise={draftPromise}
       />
     </Suspense>
   )
@@ -96,10 +122,13 @@ function ReportBuilderGate({
   patientId,
   patientPromise,
   settingsPromise,
+  draftPromise,
 }: {
   patientId: number
   patientPromise: Promise<PatientWithRiskFactors>
   settingsPromise: Promise<ClinicSettingsRecord>
+  /** The patient's draft to reopen; resolves to null to start a new report. */
+  draftPromise: Promise<ReportRecord | null>
 }) {
   const patient = use(patientPromise)
   const { t } = useTranslation()
@@ -156,6 +185,7 @@ function ReportBuilderGate({
       patientId={patientId}
       patientPromise={patientPromise}
       settingsPromise={settingsPromise}
+      draftPromise={draftPromise}
     />
   )
 }
@@ -176,7 +206,7 @@ function TextField({
   required,
 }: {
   form: ReportBuilderFormApi
-  name: keyof ReportBuilderFormValues
+  name: ReportBuilderTextFieldName
   label: string
   required?: boolean
 }) {
@@ -218,7 +248,7 @@ function NumberField({
   labelClassName,
 }: {
   form: ReportBuilderFormApi
-  name: keyof ReportBuilderFormValues
+  name: ReportBuilderTextFieldName
   label: FieldLabel
   className?: string
   labelClassName?: string
@@ -265,12 +295,15 @@ function SpectreField({
   label,
   className,
   labelClassName,
+  footer,
 }: {
   form: ReportBuilderFormApi
-  name: keyof ReportBuilderFormValues
+  name: ReportBuilderTextFieldName
   label: FieldLabel
   className?: string
   labelClassName?: string
+  /** Rendered under the select, in the same cell: the artery's Flux clause. */
+  footer?: (spectre: string) => ReactNode
 }) {
   const { t } = useTranslation()
   const labelText = useFieldLabel(label)
@@ -299,9 +332,48 @@ function SpectreField({
               ))}
             </SelectContent>
           </Select>
+          {footer?.(field.state.value)}
         </div>
       )}
     </form.Field>
+  )
+}
+
+const FLUX_SUGGESTIONS = ['laminaire', 'amortie'] as const
+
+// The Flux clause of one artery, under its spectre: the proposal follows the
+// spectre live; the doctor can replace or clear it. Hidden until a spectre is
+// chosen — a Flux has no line to print on without one.
+function FluxField({
+  form,
+  side,
+  artery,
+  spectre,
+  enabled,
+}: {
+  form: ReportBuilderFormApi
+  side: MiSide
+  artery: MiArteryKey
+  spectre: string
+  enabled: boolean
+}) {
+  const { t } = useTranslation()
+  if (spectre === '') return null
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      <span className="text-xs font-medium text-muted-foreground">{t('Flux')}</span>
+      <DerivedValueField
+        form={form}
+        sourceName={arteryFluxSourceKey(side, artery)}
+        enteredName={arteryFluxEnteredKey(side, artery)}
+        label={[t('Flux'), t(MI_ARTERY_LABELS[artery]), t(MI_SIDE_LABELS[side])].join(' — ')}
+        proposal={proposedFlux(spectre, enabled)}
+        proposalsEnabled={enabled}
+        suggestions={FLUX_SUGGESTIONS}
+        labelClassName="sr-only"
+        className="min-w-0 flex-1"
+      />
+    </div>
   )
 }
 
@@ -313,7 +385,7 @@ function PressureField({
   labelClassName,
 }: {
   form: ReportBuilderFormApi
-  name: keyof ReportBuilderFormValues
+  name: ReportBuilderTextFieldName
   label: FieldLabel
   className?: string
   labelClassName?: string
@@ -377,7 +449,7 @@ function TextAreaField({
   label,
 }: {
   form: ReportBuilderFormApi
-  name: keyof ReportBuilderFormValues
+  name: ReportBuilderTextFieldName
   label: string
 }) {
   const { t } = useTranslation()
@@ -436,7 +508,10 @@ function MiMatrixHead() {
   )
 }
 
-function IpsPreview({ form }: { form: ReportBuilderFormApi }) {
+// The IPS row: calculated live from the four pressures and tagged "calculé";
+// each side can be replaced by the doctor's own value, which is then kept as
+// typed whatever the pressures become.
+function IpsRow({ form }: { form: ReportBuilderFormApi }) {
   const { t } = useTranslation()
   return (
     <form.Subscribe
@@ -456,21 +531,19 @@ function IpsPreview({ form }: { form: ReportBuilderFormApi }) {
         }
         return (
           <>
-            <div className={cn(MI_ROW_LABEL, 'font-semibold')}>
-              {t('IPS (calculé)')}
-            </div>
+            <div className={cn(MI_ROW_LABEL, 'font-semibold')}>{t('IPS')}</div>
             {MI_SIDES.map((side) => (
-              <p
+              <DerivedValueField
                 key={side}
-                className={cn(MI_CELL, MI_SIDE_TINT[side], 'text-sm')}
-              >
-                <span className="sm:sr-only">
-                  {t(REPORT_FIELD_LABELS[MI_IPS_FIELD_KEYS[side]])} :{' '}
-                </span>
-                <span className="text-base font-semibold tabular-nums">
-                  {ips[side] ?? '—'}
-                </span>
-              </p>
+                form={form}
+                sourceName={`${MI_IPS_FIELD_KEYS[side]}_source`}
+                enteredName={`${MI_IPS_FIELD_KEYS[side]}_entered`}
+                label={t(REPORT_FIELD_LABELS[MI_IPS_FIELD_KEYS[side]])}
+                proposal={ips[side] === null ? null : String(ips[side])}
+                numeric
+                className={cn(MI_CELL, MI_SIDE_TINT[side])}
+                labelClassName="sm:sr-only"
+              />
             ))}
           </>
         )
@@ -479,34 +552,139 @@ function IpsPreview({ form }: { form: ReportBuilderFormApi }) {
   )
 }
 
+// The band printed after the aorta diameter ("27 mm (Ectasie)"): proposed
+// live from the diameter, replaceable by the doctor's own wording, or cleared.
+function AorteBandField({
+  form,
+  enabled,
+}: {
+  form: ReportBuilderFormApi
+  enabled: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <form.Subscribe selector={(state) => state.values.aorte_diametre}>
+      {(diametre) =>
+        diametre.trim() === '' ? (
+          <div className="grid content-start gap-2">
+            <p className="text-sm font-medium">{t('Qualification du diamètre')}</p>
+            <p className="text-sm text-muted-foreground">
+              {t('Saisissez un diamètre : la qualification proposée apparaîtra ici.')}
+            </p>
+          </div>
+        ) : (
+          <DerivedValueField
+            form={form}
+            sourceName="aorte_band_source"
+            enteredName="aorte_band_entered"
+            label={t('Qualification du diamètre')}
+            proposal={proposedAorteBand(diametre, enabled)}
+            proposalsEnabled={enabled}
+            suggestions={AORTE_BAND_LABELS}
+            className="gap-2"
+          />
+        )
+      }
+    </form.Subscribe>
+  )
+}
+
 function ReportBuilderView({
   patientId,
   patientPromise,
   settingsPromise,
+  draftPromise,
 }: {
   patientId: number
   patientPromise: Promise<PatientWithRiskFactors>
   settingsPromise: Promise<ClinicSettingsRecord>
+  /** The patient's draft to reopen; resolves to null to start a new report. */
+  draftPromise: Promise<ReportRecord | null>
 }) {
   const patient = use(patientPromise)
   const settings = use(settingsPromise)
+  const initialDraft = use(draftPromise)
   const { t } = useTranslation()
-  const [reportId, setReportId] = useState<number | null>(null)
+  const canPreviewDraft = useCan('report.previewDraft')
+  const canValidate = useCan('report.validate')
+  const switches = switchesFrom(settings)
 
-  const form = useReportBuilderForm(
-    ReportBuilderHelper.defaultValuesFor(patient, settings),
-    async (values) => {
-      try {
-        const id = await ReportBuilderHelper.createReport(patientId, values)
-        setReportId(id)
-        toast.success(t('Rapport généré'))
-      } catch (error) {
-        toast.error(t('Échec de la génération du rapport'), {
-          description: t(reportApiErrorMessage(error)),
-        })
-      }
-    },
+  // The saved report: null until the first save, then the draft as the server
+  // stored it, then — once — the validated report.
+  const [report, setReport] = useState<ReportRecord | null>(initialDraft)
+  const [baseline, setBaseline] = useState(() =>
+    initialDraft
+      ? ReportBuilderHelper.valuesFromReport(initialDraft)
+      : ReportBuilderHelper.defaultValuesFor(patient, settings),
   )
+  // What the submit is for: a plain save, or a save followed by the
+  // validation dialog (which always shows what was just stored).
+  const submitIntent = useRef<'save' | 'validate'>('save')
+  const [toValidate, setToValidate] = useState<ReportRecord | null>(null)
+  const [validating, setValidating] = useState(false)
+  const validated = ReportBuilderHelper.isValidated(report)
+
+  const form = useReportBuilderForm(baseline, async (values) => {
+    try {
+      const saved = await ReportBuilderHelper.saveDraft(
+        patientId,
+        report?.id ?? null,
+        values,
+      )
+      // Reload the form from what the server stored, so the screen and the
+      // draft cannot differ (and the form is no longer "dirty").
+      const stored = ReportBuilderHelper.valuesFromReport(saved)
+      setReport(saved)
+      setBaseline(stored)
+      form.reset(stored)
+      if (submitIntent.current === 'validate') {
+        setToValidate(saved)
+      } else {
+        toast.success(t('Brouillon enregistré'))
+      }
+    } catch (error) {
+      toast.error(t('Échec de l’enregistrement du brouillon'), {
+        description: t(reportApiErrorMessage(error)),
+      })
+    }
+  })
+
+  const guard = useReportUnsavedGuard(form, !validated)
+
+  const submit = async (intent: 'save' | 'validate') => {
+    submitIntent.current = intent
+    await form.handleSubmit()
+    if (!form.state.isValid) {
+      toast.error(t('Formulaire incomplet'), {
+        description: t(
+          'Certains champs sont invalides ou manquants — faites défiler vers le haut pour les corriger.',
+        ),
+      })
+    }
+  }
+
+  const confirmValidation = async () => {
+    if (!toValidate || validating) return
+    setValidating(true)
+    try {
+      const done = await ReportBuilderHelper.validate(toValidate)
+      const stored = ReportBuilderHelper.valuesFromReport(done)
+      setReport(done)
+      setBaseline(stored)
+      form.reset(stored)
+      setToValidate(null)
+      toast.success(t('Compte rendu validé'), {
+        description: t('Le PDF est établi et conservé.'),
+      })
+    } catch (error) {
+      setToValidate(null)
+      toast.error(t('Échec de la validation'), {
+        description: t(reportApiErrorMessage(error)),
+      })
+    } finally {
+      setValidating(false)
+    }
+  }
 
   const activeRiskFactors = RISK_FACTOR_KEYS.filter(
     (key) => patient.riskFactors?.[key] === 1,
@@ -517,10 +695,13 @@ function ReportBuilderView({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="display-title text-3xl font-bold text-primary">
-            {t('Rapport')}
+            {t('Compte rendu')}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {patient.last_name.toUpperCase()} {patient.first_name}
+          </p>
+          <p className="mt-2">
+            <ReportStateChip report={report} />
           </p>
         </div>
         <Link to="/patients">
@@ -553,21 +734,21 @@ function ReportBuilderView({
         </CardContent>
       </Card>
 
+      {validated && report && <ValidatedBanner report={report} />}
+
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault()
           e.stopPropagation()
-          await form.handleSubmit()
-          if (!form.state.isValid) {
-            toast.error(t('Formulaire incomplet'), {
-              description: t(
-                'Certains champs sont invalides ou manquants — faites défiler vers le haut pour les corriger.',
-              ),
-            })
-          }
+          if (!validated) void submit('save')
         }}
         className="space-y-6"
       >
+        {/* One disabled fieldset makes a validated report read-only at once. */}
+        <fieldset
+          disabled={validated}
+          className="m-0 min-w-0 space-y-6 border-0 p-0"
+        >
         <Card>
           <CardHeader>
             <CardTitle className="text-primary">{t('Rapport')}</CardTitle>
@@ -671,6 +852,7 @@ function ReportBuilderView({
                 name="aorte_diametre"
                 label={REPORT_FIELD_LABELS.aorte_diametre}
               />
+              <AorteBandField form={form} enabled={switches.proposeAorteBand} />
             </div>
             <TextAreaField
               form={form}
@@ -723,13 +905,13 @@ function ReportBuilderView({
                   className={cn(MI_CELL, MI_SIDE_TINT.gauche)}
                   labelClassName="sm:sr-only"
                 />
-                <IpsPreview form={form} />
+                <IpsRow form={form} />
               </div>
             </section>
 
             <section className="space-y-2">
               <h3 className="text-sm font-semibold">
-                {t('Spectre par artère')}
+                {t('Spectre et flux par artère')}
               </h3>
               <div className={MI_MATRIX_GRID}>
                 <MiMatrixHead />
@@ -750,6 +932,15 @@ function ReportBuilderView({
                         ]}
                         className={cn(MI_CELL, MI_SIDE_TINT[side])}
                         labelClassName="sm:sr-only"
+                        footer={(spectre) => (
+                          <FluxField
+                            form={form}
+                            side={side}
+                            artery={artery}
+                            spectre={spectre}
+                            enabled={switches.proposeFlux}
+                          />
+                        )}
                       />
                     ))}
                     {artery === 'afc' && (
@@ -812,39 +1003,180 @@ function ReportBuilderView({
           </CardContent>
         </Card>
 
-        <div className="flex justify-end gap-2">
-          <form.Subscribe selector={(state) => state.isSubmitting}>
-            {(isSubmitting) => (
-              <Button
-                type="submit"
-                disabled={isSubmitting}
-                className="bg-primary text-primary-foreground hover:bg-primary/90"
-              >
-                <FileText />
-                {isSubmitting ? t('Génération…') : t('Générer le rapport')}
-              </Button>
-            )}
-          </form.Subscribe>
-        </div>
+        </fieldset>
+
+        {!validated && (
+          <div
+            role="group"
+            aria-label={t('Actions du compte rendu')}
+            className="form-actionbar island-shell flex flex-wrap items-center justify-end gap-3 rounded-2xl p-3"
+          >
+            <form.Subscribe
+              selector={(state) => [state.isDirty, state.isSubmitting] as const}
+            >
+              {([isDirty, isSubmitting]) => {
+                const draftId = report?.id ?? null
+                return (
+                  <>
+                    <p
+                      className="row-meta mr-auto min-w-0 flex-1 basis-56 pl-1 text-sm"
+                      role="status"
+                    >
+                      {draftId === null
+                        ? t('Rien n’est conservé tant que le brouillon n’est pas enregistré.')
+                        : isDirty
+                          ? t('Modifications non enregistrées.')
+                          : t(
+                              'Brouillon enregistré — non validé : aucun PDF définitif n’existe encore.',
+                            )}
+                    </p>
+                    {canPreviewDraft &&
+                      (draftId !== null && !isDirty ? (
+                        <Button asChild variant="outline">
+                          <a
+                            href={reportService.draftPdfUrl(draftId)}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={t('Aperçu PDF (brouillon), nouvel onglet')}
+                          >
+                            <Eye />
+                            {t('Aperçu PDF (brouillon)')}
+                          </a>
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled
+                          title={t(
+                            'Enregistrez le brouillon pour en voir l’aperçu à jour.',
+                          )}
+                        >
+                          <Eye />
+                          {t('Aperçu PDF (brouillon)')}
+                        </Button>
+                      ))}
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      disabled={isSubmitting || (draftId !== null && !isDirty)}
+                    >
+                      <Save />
+                      {isSubmitting
+                        ? t('Enregistrement…')
+                        : t('Enregistrer le brouillon')}
+                    </Button>
+                    {canValidate && (
+                      <Button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => void submit('validate')}
+                      >
+                        <FileCheck />
+                        {t('Valider le compte rendu')}
+                      </Button>
+                    )}
+                  </>
+                )
+              }}
+            </form.Subscribe>
+          </div>
+        )}
       </form>
 
-      {reportId !== null && (
-        <Card>
-          <CardContent className="flex items-center justify-between py-4">
-            <p className="text-sm">{t('Rapport généré avec succès.')}</p>
-            <a
-              href={reportService.reportPdfUrl(reportId)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <Button type="button" variant="outline">
-                <ExternalLink />
-                {t('Ouvrir le PDF')}
-              </Button>
-            </a>
-          </CardContent>
-        </Card>
-      )}
+      <ValidateReportDialog
+        report={toValidate}
+        switches={switches}
+        riskFactorLine={
+          formatRiskFactorList(patient.riskFactors ?? undefined) ??
+          t('Aucun antécédent renseigné.')
+        }
+        validating={validating}
+        onCancel={() => setToValidate(null)}
+        onConfirm={() => void confirmValidation()}
+      />
+      <UnsavedChangesDialog
+        open={guard.status === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open) guard.reset?.()
+        }}
+        onConfirm={() => guard.proceed?.()}
+        title={t('Quitter sans enregistrer ?')}
+        description={t(
+          'Les modifications de ce compte rendu qui ne sont pas enregistrées dans le brouillon seront perdues.',
+        )}
+        cancelLabel={t('Rester sur le compte rendu')}
+        confirmLabel={t('Quitter sans enregistrer')}
+      />
+    </div>
+  )
+}
+
+// Where the report stands, in one chip: not saved yet, draft, or validated.
+function ReportStateChip({ report }: { report: ReportRecord | null }) {
+  const { t } = useTranslation()
+  if (report === null) {
+    return (
+      <span className="status-chip status-chip--pending">
+        {t('Nouveau compte rendu — non enregistré')}
+      </span>
+    )
+  }
+  if (report.status === 'validated') {
+    return <span className="status-chip status-chip--ready">{t('Validé')}</span>
+  }
+  return (
+    <span className="status-chip status-chip--draft">
+      {report.updated_at
+        ? t('Brouillon — enregistré le {{date}}', {
+            date: formatUtcTimestampFR(report.updated_at),
+          })
+        : t('Brouillon')}
+    </span>
+  )
+}
+
+// After validation the builder is a read-only record of what was issued,
+// with the one thing left to do: open the stored PDF.
+function ValidatedBanner({ report }: { report: ReportRecord }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      role="status"
+      className="island-shell flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
+    >
+      <div className="flex min-w-0 flex-1 basis-72 items-start gap-2.5">
+        <BadgeCheck
+          aria-hidden="true"
+          className="mt-0.5 h-5 w-5 shrink-0 text-primary"
+        />
+        <div className="min-w-0 text-sm">
+          <p className="font-semibold">
+            {t('Validé le {{date}} par {{name}}', {
+              date: report.validated_at
+                ? formatUtcTimestampFR(report.validated_at)
+                : '—',
+              name: report.validated_by_name ?? '—',
+            })}
+          </p>
+          <p className="row-meta">
+            {t(
+              'Ce compte rendu ne peut plus être modifié. Le PDF est le document établi à la validation : il reste identique quelles que soient les modifications ultérieures de la fiche du patient ou des paramètres.',
+            )}
+          </p>
+        </div>
+      </div>
+      <Button asChild>
+        <a
+          href={reportService.reportPdfUrl(report.id)}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={t('Ouvrir le PDF validé (nouvel onglet)')}
+        >
+          <ExternalLink />
+          {t('Ouvrir le PDF')}
+        </a>
+      </Button>
     </div>
   )
 }

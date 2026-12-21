@@ -135,11 +135,14 @@ clicks, the app calls `GET /api/auth/me` at most once every 5 minutes; an
 untouched tab sends nothing and times out normally.
 
 **Roles** — the server decides (403 `FORBIDDEN`); `permissions.ts` mirrors the
-two restricted actions so the interface does not offer them:
+restricted actions so the interface does not offer them:
 
 | Permission | Doctor | Secretary |
 | --- | --- | --- |
 | `report.create` | "Nouveau rapport" in the patient list and the file's report history; the report builder | actions hidden; `/reports/$patientId` typed by hand shows "Rédaction réservée au médecin" (`RestrictedNotice`) |
+| `report.editDraft` | "Enregistrer le brouillon"; "Reprendre le brouillon" in the list and the history | hidden — she sees the "Brouillon" chip only |
+| `report.previewDraft` | "Aperçu PDF (brouillon)" | hidden (the API answers 403) |
+| `report.validate` | "Valider le compte rendu" | hidden |
 | `settings.edit` | editable settings | same screen read-only: one disabled `<fieldset>`, a "Consultation seule" note, no save button |
 
 Everything else (patients, risk factors, archive/restore, reading reports and
@@ -179,7 +182,7 @@ the API's Content-Security-Policy (`font-src 'self'`) would block it anyway.
   build half (it is skipped when there is no `dist/client`).
 
 **Patient list data (since 2026-12-21).** `GET /api/patients` returns each
-patient with `latest_report` (`{ id, exam_date, created_at } | null`), typed
+patient with `latest_report` (`{ id, exam_date, created_at, status, validated_at } | null`), typed
 `PatientListItem` in `services/patient-service.ts`. The list
 (`PatientListHelper.listPatientsWithReportStatus`) and the home stats
 (`HomeHelper.loadStats`) are built from that single request. Never add a
@@ -216,6 +219,69 @@ the server rules.
   (`ReportBuilderGate`).
 - API errors `PATIENT_ARCHIVED` (409) and `ARCHIVED_FILTER_INVALID` have French
   labels in `services/patient-service.ts` / `report-service.ts`.
+
+## Report drafts, validation and calculated values (since 2026-12-21)
+
+Server rules and error codes: `packages/api-gateway/README.md`, "Reports".
+Everything below is in `features/reportFeatures/` unless stated.
+
+**Lifecycle in the builder** (`ReportBuilder.tsx`, `/reports/$patientId`):
+
+- The route loader also loads the patient's draft
+  (`ReportBuilderHelper.loadDraft` — no request at all for a secretary). A
+  draft reopens with its stored values (`valuesFromReport`); otherwise the
+  form starts from the defaults.
+- "Enregistrer le brouillon" → `ReportBuilderHelper.saveDraft` (`POST` the
+  first time, `PUT` afterwards). After each save the form is **reset from the
+  server's answer**, so the screen shows what is stored and is no longer dirty.
+- "Aperçu PDF (brouillon)" is a link to `reportService.draftPdfUrl(id)`,
+  enabled only for a saved draft with no unsaved change — the preview is
+  rendered from the database, not from the screen.
+- "Valider le compte rendu" saves first, then opens `ValidateReportDialog`
+  with the saved report: final IPS / aorta band / Flux values each tagged
+  calculé or saisi, the risk-factor line, whether Repères print, and the
+  statement. Confirming calls `validate` with the report's `revision`; a
+  `REPORT_CHANGED` answer means reload and look again.
+- Once validated the whole form sits in one `<fieldset disabled>`, the action
+  bar is gone, and a banner shows "Validé le … par …"
+  (`formatUtcTimestampFR` in `lib/date.ts` — server timestamps are UTC) with
+  the link to the stored PDF.
+- Unsaved changes: `useReportUnsavedGuard` (router blocker + `beforeunload`)
+  with the patient form's `UnsavedChangesDialog`.
+
+**Calculated values** — IPS per side, aorta band, Flux per artery:
+
+- Each is two form fields, `<name>_source` (`'computed' | 'entered'`) and
+  `<name>_entered` (text); key helpers and types in `types.ts`.
+- `DerivedValueField.tsx` renders one: computed → the live proposal with a
+  "calculé" tag and "Modifier"; entered → an input (empty = print nothing),
+  a "saisi" tag, the proposal when it differs, and "Reprendre le calcul".
+  Switching back to computed is always explicit.
+- Proposals come from `derived.ts` (`proposedAorteBand`, `proposedFlux`,
+  using `classifyAorteDiameter` / `fluxForSpectre` from `shared-labels`, the
+  same functions as the server) and `ips.ts` (`computeIpsPreview`). They are a
+  preview: for a computed value the server recomputes at save and nothing is
+  sent; for an entered one `payloadFor` sends source + value.
+- The clinic switches (`switchesFrom(settings)`) turn the band / Flux
+  proposals off; the field then says so and still accepts an entered value.
+  They are edited in `/settings` ("Valeurs proposées dans les comptes rendus",
+  `settingsFeatures/SettingsForm.tsx`, doctor only).
+- The band field appears once a diameter is typed and the Flux field once a
+  spectre is chosen: without them the server stores neither.
+
+**Lists.** `PatientListHelper` carries `latestReportStatus`;
+`reportChipState` gives the chip (Aucun rapport / Brouillon / Validé, CSS
+`.status-chip--draft` and `.patient-row[data-report='draft']`) and
+`viewableReportId` is non-null only for a validated report — never link to
+`/reports/:id/pdf` for a draft (the API answers 409 `REPORT_NOT_VALIDATED`).
+The patient file's "Historique des rapports" shows the same chip per line,
+"Validé le … par …", the PDF link for validated reports and "Reprendre le
+brouillon" for the doctor. A draft counts as "Avec rapport" in the list filter
+and the home count.
+
+**Error labels.** `REPORT_DRAFT_EXISTS`, `REPORT_ALREADY_VALIDATED`,
+`REPORT_NOT_VALIDATED`, `REPORT_REVISION_REQUIRED`, `REPORT_CHANGED` have
+French labels in `services/report-service.ts`.
 
 ## Pressure bounds in the report form (since 2026-12-21)
 

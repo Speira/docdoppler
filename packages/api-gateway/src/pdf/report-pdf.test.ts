@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { extractText, getDocumentProxy } from "unpdf";
 import { PDFDocument } from "pdf-lib";
-import { MI_ARTERY_KEYS } from "@speira-docdoppler/shared-labels";
+import {
+  MI_ARTERY_KEYS,
+  MI_SIDES,
+  fluxForSpectre,
+  type MiArteryKey,
+  type MiSide,
+  type Spectre,
+} from "@speira-docdoppler/shared-labels";
 import {
   buildReportPdf,
   buildReportPdfFilename,
@@ -24,6 +31,9 @@ function makeSettings(overrides: Partial<ClinicSettingsRow> = {}): ClinicSetting
     mindray_service_date: null,
     mindray_characteristics: "",
     updated_at: "2026-08-13 08:00:00",
+    propose_aorte_band: 1,
+    propose_flux: 1,
+    print_reference_notes: 1,
     ...overrides,
   };
 }
@@ -44,7 +54,30 @@ function makePatient(overrides: Partial<PatientRow> = {}): PatientRow {
   };
 }
 
-function makeReport(overrides: Partial<ReportWithArteries> = {}): ReportWithArteries {
+type ArteryFixture = { vsm: number | null; spectre: Spectre | ""; flux?: string };
+type ReportFixture = Omit<Partial<ReportWithArteries>, "arteres"> & {
+  arteres?: Partial<Record<MiSide, Partial<Record<MiArteryKey, ArteryFixture>>>>;
+};
+
+// A report as the database returns it. The derived labels are stored values
+// now, so — unless a test sets them — the fixture fills them in the way a
+// save does: the band from the diameter, each Flux from its spectre.
+function makeReport(overrides: ReportFixture = {}): ReportWithArteries {
+  const { arteres: arteryFixtures = {}, ...fields } = overrides;
+  const arteres: ReportWithArteries["arteres"] = {};
+  for (const side of MI_SIDES) {
+    for (const artery of MI_ARTERY_KEYS) {
+      const entry = arteryFixtures[side]?.[artery];
+      if (!entry) continue;
+      (arteres[side] ??= {})[artery] = {
+        vsm: entry.vsm,
+        spectre: entry.spectre,
+        flux: entry.flux ?? fluxForSpectre(entry.spectre) ?? "",
+        flux_source: entry.flux === undefined ? "computed" : "entered",
+      };
+    }
+  }
+  const diametre = fields.aorte_diametre ?? "";
   return {
     id: 1,
     patient_id: 1,
@@ -68,10 +101,20 @@ function makeReport(overrides: Partial<ReportWithArteries> = {}): ReportWithArte
     mi_ips_droit: null,
     mi_ips_gauche: null,
     mi_findings_text: "",
-    arteres: {},
     conclusion: "",
     created_at: "2026-08-13 08:00:00",
-    ...overrides,
+    status: "draft",
+    validated_at: null,
+    validated_by_user_id: null,
+    validated_by_name: null,
+    updated_at: "2026-08-13 08:00:00",
+    revision: 1,
+    mi_ips_droit_source: "computed",
+    mi_ips_gauche_source: "computed",
+    aorte_band: diametre === "" ? "" : classifyAorteDiameter(diametre),
+    aorte_band_source: "computed",
+    ...fields,
+    arteres,
   };
 }
 

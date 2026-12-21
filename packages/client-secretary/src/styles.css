@@ -470,6 +470,49 @@ a.row-link:hover {
   background: color-mix(in oklab, var(--sea-ink) 6%, transparent);
 }
 
+/* Draft report: work in progress, not yet a document — amber, like the
+   form's other "check this" cues, and never the palm of "ready". */
+.status-chip--draft {
+  color: #92600a;
+  border-color: color-mix(in oklab, #b7791f 38%, transparent);
+  background: color-mix(in oklab, #b7791f 12%, transparent);
+}
+
+.dark .status-chip--draft {
+  color: #e0b04a;
+}
+
+.patient-row[data-report='draft'] > td:first-child::before {
+  background: #b7791f;
+}
+
+/* Provenance of a derived value in the report builder: "calculé" (the
+   software's proposal) or "saisi" (the doctor's own value). */
+.source-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.0625rem 0.4375rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--sea-ink-soft);
+}
+
+.source-tag > svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.source-tag--entered {
+  color: var(--palm);
+  border-color: color-mix(in oklab, var(--palm) 32%, transparent);
+  background: color-mix(in oklab, var(--palm) 10%, transparent);
+}
+
 /* Archived patient: a neutral, outlined state — not an alert. Archiving
    destroys nothing, so it must not borrow the destructive colour. */
 .status-chip--archived {
