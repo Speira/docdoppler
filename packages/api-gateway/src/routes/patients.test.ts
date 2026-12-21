@@ -94,6 +94,101 @@ describe("patients routes", () => {
         response.body.map((p: { last_name: string }) => p.last_name),
       ).toEqual(["Durand", "Martin"]);
     });
+
+    const addReport = async (patientId: number, examDate: string) =>
+      (
+        await signedIn(app, db)
+          .post(`/api/patients/${patientId}/reports`)
+          .send({ doctor_name: "Dr Martin", exam_date: examDate })
+      ).body as { id: number; created_at: string };
+
+    it("returns each patient with its latest report, null when there is none", async () => {
+      const withReports = await createJean();
+      const without = await createJean({ last_name: "Martin" });
+      const older = await addReport(withReports.id, "2026-08-13");
+      const newer = await addReport(withReports.id, "2026-09-01");
+      // Same created_at second as `older` in a fast test: the id breaks the tie.
+      expect(newer.id).toBeGreaterThan(older.id);
+
+      const response = await signedIn(app, db).get("/api/patients");
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([
+        {
+          ...withReports,
+          latest_report: { id: newer.id, exam_date: "2026-09-01", created_at: newer.created_at },
+        },
+        { ...without, latest_report: null },
+      ]);
+    });
+
+    it("picks the latest report by created_at, like the report history does", async () => {
+      const patient = await createJean();
+      const first = await addReport(patient.id, "2026-08-13");
+      const second = await addReport(patient.id, "2026-09-01");
+      // Rows written directly to control created_at: the report created
+      // last (highest id) is deliberately the oldest one.
+      db.prepare(
+        "INSERT INTO reports (patient_id, doctor_name, exam_date, created_at) VALUES (?, 'Dr Martin', '2026-10-01', '2999-01-01 00:00:00')",
+      ).run(patient.id);
+      const future = db.prepare("SELECT MAX(id) AS id FROM reports").get() as { id: number };
+      db.prepare(
+        "INSERT INTO reports (patient_id, doctor_name, exam_date, created_at) VALUES (?, 'Dr Martin', '2026-07-01', '2000-01-01 00:00:00')",
+      ).run(patient.id);
+
+      const list = await signedIn(app, db).get("/api/patients");
+      const history = await signedIn(app, db).get(`/api/patients/${patient.id}/reports?limit=1`);
+
+      expect(first.id).toBeLessThan(second.id);
+      expect(list.body[0].latest_report).toEqual({
+        id: future.id,
+        exam_date: "2026-10-01",
+        created_at: "2999-01-01 00:00:00",
+      });
+      expect(history.body.items[0].id).toBe(future.id);
+    });
+
+    it("carries the latest report on the archived list too", async () => {
+      const patient = await createJean();
+      const report = await addReport(patient.id, "2026-08-13");
+      const bare = await createJean({ last_name: "Martin" });
+      await signedIn(app, db).post(`/api/patients/${patient.id}/archive`);
+      await signedIn(app, db).post(`/api/patients/${bare.id}/archive`);
+
+      const response = await signedIn(app, db).get("/api/patients?archived=true");
+
+      expect(
+        (response.body as { id: number; latest_report: unknown }[]).map((p) => [
+          p.id,
+          p.latest_report,
+        ]),
+      ).toEqual([
+        [patient.id, { id: report.id, exam_date: "2026-08-13", created_at: report.created_at }],
+        [bare.id, null],
+      ]);
+    });
+
+    it("writes exactly one audit entry per list call, however many patients and reports", async () => {
+      for (const last_name of ["Dupont", "Martin", "Durand"]) {
+        const patient = await createJean({ last_name });
+        await addReport(patient.id, "2026-08-13");
+        await addReport(patient.id, "2026-09-01");
+      }
+      const agent = signedIn(app, db);
+      const auditIds = () =>
+        (db.prepare("SELECT id FROM audit_log ORDER BY id").all() as { id: number }[]).map(
+          (row) => row.id,
+        );
+      const before = auditIds();
+
+      const response = await agent.get("/api/patients");
+
+      expect(response.body).toHaveLength(3);
+      const added = db
+        .prepare("SELECT action, patient_id FROM audit_log WHERE id > ? ORDER BY id")
+        .all(before.at(-1) ?? 0);
+      expect(added).toEqual([{ action: "PATIENT_LIST", patient_id: null }]);
+    });
   });
 
   describe("GET /patients/:id", () => {

@@ -1,5 +1,4 @@
 import { patientService } from '#/services/patient-service'
-import { reportService } from '#/services/report-service'
 import { settingsService } from '#/services/settings-service'
 
 export interface HomeStats {
@@ -14,13 +13,10 @@ export class HomeHelper {
       patientService.listPatients(),
       settingsService.getSettings(),
     ])
-    // The stat only needs "does this patient have any report", so each lookup
-    // asks for a single slim row and reads the server-side total.
-    const reportResults = await Promise.allSettled(
-      patients.map((patient) => reportService.listReports(patient.id, { limit: 1 })),
-    )
-    const patientsWithReportCount = reportResults.filter(
-      (result) => result.status === 'fulfilled' && result.value.total > 0,
+    // The list already says whether each patient has a report — no
+    // per-patient request (each one would be a line in the audit log).
+    const patientsWithReportCount = patients.filter(
+      (patient) => patient.latest_report !== null,
     ).length
 
     return {

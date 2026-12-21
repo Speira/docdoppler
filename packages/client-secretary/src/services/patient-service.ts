@@ -17,6 +17,21 @@ export interface PatientRecord {
   archived_at: string | null
 }
 
+/** The most recent report of a patient, as carried by the patient list. */
+export interface LatestReportSummary {
+  id: number
+  exam_date: string
+  created_at: string
+}
+
+/**
+ * A row of `GET /patients`: the patient plus its latest report (`null` when
+ * it has none). Only the list carries it — a single patient read does not.
+ */
+export interface PatientListItem extends PatientRecord {
+  latest_report: LatestReportSummary | null
+}
+
 export interface RiskFactorsRecord {
   id: number
   patient_id: number
@@ -103,8 +118,8 @@ function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export class PatientService {
   /** Active patients by default; `{ archived: true }` lists the archived ones instead. */
-  listPatients({ archived = false }: { archived?: boolean } = {}): Promise<PatientRecord[]> {
-    return request<PatientRecord[]>(archived ? "/patients?archived=true" : "/patients")
+  listPatients({ archived = false }: { archived?: boolean } = {}): Promise<PatientListItem[]> {
+    return request<PatientListItem[]>(archived ? "/patients?archived=true" : "/patients")
   }
 
   createPatient(input: CreatePatientInput): Promise<PatientRecord> {

@@ -110,17 +110,65 @@ export function getPatient(
     | undefined;
 }
 
-/** Active patients by default; `{ archived: true }` lists the archived ones instead. */
+/** What a patient list row says about the patient's most recent report. */
+export interface LatestReportSummary {
+  id: number;
+  exam_date: string;
+  created_at: string;
+}
+
+/** A patient as returned by the list: the row plus its latest report, if any. */
+export interface PatientListRow extends PatientRow {
+  latest_report: LatestReportSummary | null;
+}
+
+/**
+ * Active patients by default; `{ archived: true }` lists the archived ones instead.
+ *
+ * Each row carries its latest report ("latest" as everywhere else: newest
+ * `created_at`, then highest id), resolved in this one query so that a list
+ * screen needs a single request — and leaves a single audit entry — instead
+ * of one `GET /patients/:id/reports` per patient.
+ */
 export function listPatients(
   db: Database.Database,
   { archived = false }: { archived?: boolean } = {},
-): PatientRow[] {
+): PatientListRow[] {
   const condition = archived ? "IS NOT NULL" : "IS NULL";
-  return db
+  const rows = db
     .prepare(
-      `SELECT * FROM patients WHERE archived_at ${condition} ORDER BY last_name, first_name`,
+      `SELECT p.*,
+              r.id         AS latest_report_id,
+              r.exam_date  AS latest_report_exam_date,
+              r.created_at AS latest_report_created_at
+       FROM patients p
+       LEFT JOIN reports r ON r.id = (
+         SELECT id FROM reports
+         WHERE patient_id = p.id
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1
+       )
+       WHERE p.archived_at ${condition}
+       ORDER BY p.last_name, p.first_name`,
     )
-    .all() as PatientRow[];
+    .all() as (PatientRow & {
+    latest_report_id: number | null;
+    latest_report_exam_date: string | null;
+    latest_report_created_at: string | null;
+  })[];
+  return rows.map(
+    ({ latest_report_id, latest_report_exam_date, latest_report_created_at, ...patient }) => ({
+      ...patient,
+      latest_report:
+        latest_report_id === null
+          ? null
+          : {
+              id: latest_report_id,
+              exam_date: latest_report_exam_date as string,
+              created_at: latest_report_created_at as string,
+            },
+    }),
+  );
 }
 
 /**

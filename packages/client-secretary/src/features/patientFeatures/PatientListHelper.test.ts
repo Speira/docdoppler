@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { patientService } from '#/services/patient-service'
 import { reportService } from '#/services/report-service'
 import { PatientListHelper } from './PatientListHelper'
-import type { PatientRecord } from '#/services/patient-service'
-import type { ReportPage, ReportSummary } from '#/services/report-service'
+import type { PatientListItem, PatientRecord } from '#/services/patient-service'
 
 vi.mock('#/services/patient-service', () => ({
   patientService: { listPatients: vi.fn(), restorePatient: vi.fn() },
@@ -27,16 +26,29 @@ function patient(id: number, overrides: Partial<PatientRecord> = {}): PatientRec
   }
 }
 
-function page(items: ReportSummary[], total: number): ReportPage {
-  return { items, total, limit: 1, offset: 0 }
+/** A row as `GET /patients` returns it: the patient plus its latest report. */
+function listItem(
+  id: number,
+  latestReportId: number | null,
+  overrides: Partial<PatientRecord> = {},
+): PatientListItem {
+  return {
+    ...patient(id, overrides),
+    latest_report:
+      latestReportId === null
+        ? null
+        : { id: latestReportId, exam_date: '2026-08-25', created_at: '2026-08-25 10:00:00' },
+  }
 }
 
 describe('PatientListHelper.listPatientsWithReportStatus', () => {
+  beforeEach(() => {
+    vi.mocked(patientService.listPatients).mockReset()
+    vi.mocked(reportService.listReports).mockReset()
+  })
+
   it('attaches the latest report id when reports exist', async () => {
-    vi.mocked(patientService.listPatients).mockResolvedValue([patient(1)])
-    vi.mocked(reportService.listReports).mockResolvedValue(
-      page([{ id: 42 } as never, { id: 41 } as never], 2),
-    )
+    vi.mocked(patientService.listPatients).mockResolvedValue([listItem(1, 42)])
 
     const result = await PatientListHelper.listPatientsWithReportStatus()
 
@@ -44,21 +56,30 @@ describe('PatientListHelper.listPatientsWithReportStatus', () => {
   })
 
   it('sets latestReportId to null when a patient has no reports', async () => {
-    vi.mocked(patientService.listPatients).mockResolvedValue([patient(2)])
-    vi.mocked(reportService.listReports).mockResolvedValue(page([], 0))
+    vi.mocked(patientService.listPatients).mockResolvedValue([listItem(2, null)])
 
     const result = await PatientListHelper.listPatientsWithReportStatus()
 
     expect(result[0].latestReportId).toBeNull()
   })
 
-  it('sets latestReportId to null when the report lookup fails for a patient', async () => {
-    vi.mocked(patientService.listPatients).mockResolvedValue([patient(3)])
-    vi.mocked(reportService.listReports).mockRejectedValue(new Error('network'))
+  it('makes one list request and no per-patient report lookup', async () => {
+    vi.mocked(patientService.listPatients).mockResolvedValue([
+      listItem(1, 42),
+      listItem(2, null),
+      listItem(3, 7),
+    ])
 
-    const result = await PatientListHelper.listPatientsWithReportStatus()
+    await PatientListHelper.listPatientsWithReportStatus()
 
-    expect(result[0].latestReportId).toBeNull()
+    expect(patientService.listPatients).toHaveBeenCalledTimes(1)
+    expect(reportService.listReports).not.toHaveBeenCalled()
+  })
+
+  it('fails as a whole when the list request fails, rather than showing a partial list', async () => {
+    vi.mocked(patientService.listPatients).mockRejectedValue(new Error('network'))
+
+    await expect(PatientListHelper.listPatientsWithReportStatus()).rejects.toThrow('network')
   })
 
   it('asks for active patients by default and archived ones on request', async () => {
@@ -73,21 +94,20 @@ describe('PatientListHelper.listPatientsWithReportStatus', () => {
 
   it('keeps the archive date and the latest report of an archived patient', async () => {
     const archived = patient(4, { archived_at: '2026-12-21 10:00:00' })
-    vi.mocked(patientService.listPatients).mockResolvedValue([archived])
-    vi.mocked(reportService.listReports).mockResolvedValue(
-      page([{ id: 7 } as never], 1),
-    )
+    vi.mocked(patientService.listPatients).mockResolvedValue([
+      listItem(4, 7, { archived_at: '2026-12-21 10:00:00' }),
+    ])
 
     const result = await PatientListHelper.listPatientsWithReportStatus({ archived: true })
 
     expect(result).toEqual([{ ...archived, latestReportId: 7 }])
   })
 
-  it('keeps patients aligned with their own report result when results are mixed', async () => {
-    vi.mocked(patientService.listPatients).mockResolvedValue([patient(1), patient(2)])
-    vi.mocked(reportService.listReports)
-      .mockRejectedValueOnce(new Error('network'))
-      .mockResolvedValueOnce(page([{ id: 99 } as never], 1))
+  it('keeps each patient with its own report when the list is mixed', async () => {
+    vi.mocked(patientService.listPatients).mockResolvedValue([
+      listItem(1, null),
+      listItem(2, 99),
+    ])
 
     const result = await PatientListHelper.listPatientsWithReportStatus()
 

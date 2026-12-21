@@ -1,5 +1,4 @@
 import { patientService } from '#/services/patient-service'
-import { reportService } from '#/services/report-service'
 import type { PatientRecord } from '#/services/patient-service'
 import { formatDateFR } from '#/lib/date'
 
@@ -51,20 +50,14 @@ export class PatientListHelper {
   static async listPatientsWithReportStatus(
     { archived = false }: { archived?: boolean } = {},
   ): Promise<PatientWithReportStatus[]> {
+    // One request for the whole list: the API returns each patient's latest
+    // report with the row. Never go back to one report lookup per patient —
+    // every such call is a line in the audit log.
     const patients = await patientService.listPatients({ archived })
-    // Only the latest report's id is needed per row, so ask for exactly one
-    // slim summary rather than downloading every report of every patient.
-    const results = await Promise.allSettled(
-      patients.map((patient) => reportService.listReports(patient.id, { limit: 1 })),
-    )
-    return patients.map((patient, index) => {
-      const result = results[index]
-      return {
-        ...patient,
-        latestReportId:
-          result.status === 'fulfilled' ? result.value.items[0]?.id ?? null : null,
-      }
-    })
+    return patients.map(({ latest_report, ...patient }) => ({
+      ...patient,
+      latestReportId: latest_report?.id ?? null,
+    }))
   }
 
   static filterPatients<T extends PatientRecord>(patients: T[], query: string): T[] {

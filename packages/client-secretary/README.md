@@ -152,10 +152,38 @@ profil." in the screen's usual error toast. Keep `permissions.ts` in step with
 `localhost:3001`). Do not add `changeOrigin: true` to the `/api` proxy: the
 API compares the browser's `Origin` with `Host` and would refuse every write.
 
-**Fonts.** The API's Content-Security-Policy allows styles and fonts from this
-server only, so the Google Fonts `@import` at the top of `src/styles.css` is
-blocked in production (console error, fallback fonts). Self-host Fraunces and
-Manrope or remove the import — see the API README, "Security headers".
+**Fonts — self-hosted (since 2026-12-21).** Fraunces (headings,
+`.display-title`) and Manrope (everything else) are committed as woff2 in
+`src/assets/fonts/` and declared by `@font-face` rules at the top of
+`src/styles.css`; Vite fingerprints them into `dist/client/assets/`. Nothing is
+fetched from Google or anywhere else at runtime — the app is local-only, and
+the API's Content-Security-Policy (`font-src 'self'`) would block it anyway.
+
+- Four files, the variable fonts Google Fonts served on 2026-12-21 for
+  `Fraunces:opsz,wght@9..144,500;9..144,700` (v40) and
+  `Manrope:wght@400;500;600;700;800` (v23), `latin` and `latin-ext` subsets
+  only: `fraunces-latin.woff2`, `fraunces-latin-ext.woff2`,
+  `manrope-latin.woff2`, `manrope-latin-ext.woff2`. Other scripts (Cyrillic,
+  Greek, Vietnamese) fall back to the system font.
+- The `unicode-range`s are Google's, so a browser downloads `latin-ext` only
+  when a page shows such a character (e.g. a patient name with `ř` or `ő`).
+- Fraunces is declared at 500 and 700 only, as before; its optical-size axis
+  is inside the file and applied automatically (`font-optical-sizing: auto`).
+- Licence: both are SIL Open Font License 1.1 — `OFL-Fraunces.txt` and
+  `OFL-Manrope.txt` sit next to the files, with the copyright lines read from
+  the fonts' own name tables.
+- `src/no-remote-urls.test.ts` fails the test run if a `http(s)://` URL appears
+  in any `src/**/*.css`, as a string literal in application code, or — when a
+  build is present — in `dist/client/_shell.html` or as a `url()`/`@import`
+  target of the built CSS. Run `pnpm build` before `pnpm test` to exercise the
+  build half (it is skipped when there is no `dist/client`).
+
+**Patient list data (since 2026-12-21).** `GET /api/patients` returns each
+patient with `latest_report` (`{ id, exam_date, created_at } | null`), typed
+`PatientListItem` in `services/patient-service.ts`. The list
+(`PatientListHelper.listPatientsWithReportStatus`) and the home stats
+(`HomeHelper.loadStats`) are built from that single request. Never add a
+per-patient request to a list screen: each API read is an audit-log entry.
 
 ## Patient archive (since 2026-12-21)
 
