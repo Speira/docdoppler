@@ -14,7 +14,11 @@ const apiProxyTarget = process.env.API_PROXY_TARGET || 'http://127.0.0.1:3000'
 const config = defineConfig({
   resolve: { tsconfigPaths: true },
   server: {
-    proxy: { '/api': apiProxyTarget },
+    // Object form on purpose: Vite's string shorthand sets changeOrigin: true,
+    // which rewrites Host to the API's address. The API's CSRF guard compares
+    // Origin with Host, so every sign-in and save would be refused with
+    // CROSS_ORIGIN_REFUSED. Host must stay the dev server's own.
+    proxy: { '/api': { target: apiProxyTarget, changeOrigin: false } },
   },
   plugins: [
     devtools(),
